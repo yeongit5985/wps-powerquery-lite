@@ -140,4 +140,192 @@ t('pivot with a Total column', () => {
     assert.deepStrictEqual(p.rows, [['A', 11, 5, null, 16], ['B', 7, null, null, 7]])
 })
 
+// ---------- transform steps (v1.3.0) ----------
+const A = (tb, step) => E.applyStep(tb, Object.assign(E.newStep(step.type), step))
+
+t('group by: sum, count rows, average, join, whole table', () => {
+    const g = A(long, { type: 'groupby', groupBy: ['Store'], aggs: [{ op: 'sum', column: 'Sales' }, { op: 'rows' }, { op: 'avg', column: 'Sales', name: 'Avg' }, { op: 'join', column: 'Month' }] })
+    assert.deepStrictEqual(g.columns, ['Store', 'Sum of Sales', 'Count', 'Avg', 'All of Month'])
+    assert.deepStrictEqual(g.rows, [['A', 16, 3, 16 / 3, 'Jan, Feb, Jan'], ['B', 7, 2, 7, 'Jan, Mar']])
+    assert.deepStrictEqual(g.formats, [null, '#,##0', null, '#,##0', null])
+    const all = A(long, { type: 'groupby', groupBy: [], aggs: [{ op: 'sum', column: 'Sales' }, { op: 'countdistinct', column: 'Month' }] })
+    assert.deepStrictEqual(all.rows, [[23, 3]])
+    const two = A(long, { type: 'groupby', groupBy: ['Store', 'Month'], aggs: [{ op: 'max', column: 'Sales' }] })
+    assert.deepStrictEqual(two.rows, [['A', 'Jan', 10], ['A', 'Feb', 5], ['B', 'Jan', 7], ['B', 'Mar', null]])
+    assert.throws(() => A(long, { type: 'groupby', groupBy: ['Store'], aggs: [] }), /add at least one/)
+    assert.throws(() => A(long, { type: 'groupby', groupBy: ['Store'], aggs: [{ op: 'sum', column: '' }] }), /pick a column/)
+    assert.throws(() => A(long, { type: 'groupby', groupBy: ['Store'], aggs: [{ op: 'sum', column: 'Sales', name: 'Store' }] }), /two columns are named/)
+})
+
+const mess = {
+    columns: ['Code', 'Name', 'Qty', 'Area'],
+    rows: [['A-01-X', '  john   SMITH ', '1,200', 'Tower'], ['B-22', 'mary\njane', 5, null], [null, "o'neil", 'n/a', null], ['C-3-Y-Z', 'bob', 2.5, 'Podium']],
+    formats: [null, null, null, null]
+}
+
+t('replace values: whole cell, part of text, blanks, ignore case', () => {
+    const w = A(mess, { type: 'replace', columns: ['Area'], find: 'tower', replace: 'TOWER BLOCK', match: 'whole', ignoreCase: true })
+    assert.deepStrictEqual(w.rows.map(r => r[3]), ['TOWER BLOCK', null, null, 'Podium'])
+    assert.strictEqual(A(mess, { type: 'replace', columns: ['Area'], find: 'tower', replace: 'x' }).rows[0][3], 'Tower') // case matters by default
+    const b = A(mess, { type: 'replace', columns: ['Area'], find: '', replace: 'Unallocated' })
+    assert.deepStrictEqual(b.rows.map(r => r[3]), ['Tower', 'Unallocated', 'Unallocated', 'Podium'])
+    const n = A(mess, { type: 'replace', columns: ['Qty'], find: 'n/a', replace: '0' })
+    assert.strictEqual(n.rows[2][2], 0) // replacement that looks like a number becomes a number
+    const p = A(mess, { type: 'replace', columns: ['Code'], find: '-', replace: '/', match: 'part' })
+    assert.deepStrictEqual(p.rows.map(r => r[0]), ['A/01/X', 'B/22', null, 'C/3/Y/Z'])
+    const num = A({ columns: ['V'], rows: [[1.5], [20]], formats: [null] }, { type: 'replace', columns: ['V'], find: '.5', replace: '.75', match: 'part' })
+    assert.deepStrictEqual(num.rows, [[1.75], [20]])
+    assert.throws(() => A(mess, { type: 'replace', columns: ['Code'], find: '', match: 'part' }), /text to find/)
+    assert.throws(() => A(mess, { type: 'replace', columns: [], find: 'x' }), /tick at least one column/)
+})
+
+t('fill down / up', () => {
+    const tb = { columns: ['Section', 'Item'], rows: [['A) STAIR', 1], [null, 2], ['', 3], ['B) LIFT', 4], [null, 5]], formats: [null, null] }
+    assert.deepStrictEqual(A(tb, { type: 'fill', columns: ['Section'] }).rows.map(r => r[0]), ['A) STAIR', 'A) STAIR', 'A) STAIR', 'B) LIFT', 'B) LIFT'])
+    assert.deepStrictEqual(A(tb, { type: 'fill', columns: ['Section'], direction: 'up' }).rows.map(r => r[0]), ['A) STAIR', 'B) LIFT', 'B) LIFT', 'B) LIFT', null])
+    assert.deepStrictEqual(tb.rows[1], [null, 2]) // input table is not changed
+})
+
+t('split column: delimiter / first / last / characters / into rows', () => {
+    const s = A(mess, { type: 'split', column: 'Code', delimiter: '-' })
+    assert.deepStrictEqual(s.columns, ['Code.1', 'Code.2', 'Code.3', 'Code.4', 'Name', 'Qty', 'Area'])
+    assert.deepStrictEqual(s.rows[0].slice(0, 4), ['A', '01', 'X', null]) // "01" keeps its zero
+    assert.deepStrictEqual(s.rows[1].slice(0, 4), ['B', 22, null, null])   // "22" becomes a number
+    assert.deepStrictEqual(s.rows[2].slice(0, 4), [null, null, null, null])
+    const f = A(mess, { type: 'split', column: 'Code', delimiter: '-', at: 'last' })
+    assert.deepStrictEqual(f.rows.map(r => [r[0], r[1]]), [['A-01', 'X'], ['B', 22], [null, null], ['C-3-Y', 'Z']])
+    const c = A(mess, { type: 'split', column: 'Code', by: 'chars', chars: 2, at: 'first' })
+    assert.deepStrictEqual(c.rows[0].slice(0, 2), ['A-', '01-X'])
+    const e = A({ columns: ['X'], rows: [['ABCDE']], formats: [null] }, { type: 'split', column: 'X', by: 'chars', chars: 2 })
+    assert.deepStrictEqual(e.rows, [['AB', 'CD', 'E']])
+    const r = A({ columns: ['Id', 'Tags'], rows: [[1, 'a, b ,c'], [2, null]], formats: [null, null] }, { type: 'split', column: 'Tags', delimiter: ',', into: 'rows' })
+    assert.deepStrictEqual(r.rows, [[1, 'a'], [1, 'b'], [1, 'c'], [2, null]])
+    const nl = A({ columns: ['H'], rows: [['PODIUM\n(Qty)']], formats: [null] }, { type: 'split', column: 'H', delimiter: '\n' })
+    assert.deepStrictEqual(nl.rows, [['PODIUM', '(Qty)']])
+    assert.throws(() => A(mess, { type: 'split', column: 'Code', delimiter: '' }), /type the delimiter/)
+})
+
+t('merge columns: replace in place, keep originals, skip blanks, dates as text', () => {
+    const m = A(mess, { type: 'combine', columns: ['Area', 'Code'], separator: ' / ', name: 'Key' })
+    assert.deepStrictEqual(m.columns, ['Key', 'Name', 'Qty'])
+    assert.deepStrictEqual(m.rows.map(r => r[0]), ['Tower / A-01-X', 'B-22', null, 'Podium / C-3-Y-Z'])
+    const k = A(mess, { type: 'combine', columns: ['Code', 'Area'], separator: '-', skipBlank: false, keepOriginal: true, name: 'K' })
+    assert.deepStrictEqual(k.columns, ['Code', 'Name', 'Qty', 'Area', 'K'])
+    assert.strictEqual(k.rows[1][4], 'B-22-')
+    const d = A({ columns: ['D', 'N'], rows: [[45292, 7]], formats: ['dd/mm/yyyy', null] }, { type: 'combine', columns: ['D', 'N'], separator: '#' })
+    assert.deepStrictEqual(d.rows, [['2024-01-01#7']])
+    assert.throws(() => A(mess, { type: 'combine', columns: ['Code'] }), /at least two/)
+    assert.throws(() => A(mess, { type: 'combine', columns: ['Code', 'Area'], name: 'Name' }), /already exists/)
+})
+
+t('format text: trim, clean, case, prefix', () => {
+    const col = (op, c, v) => A(mess, { type: 'text', columns: [c || 'Name'], op: op, value: v }).rows.map(r => r[findIdx(c || 'Name')])
+    const findIdx = c => mess.columns.indexOf(c)
+    assert.deepStrictEqual(col('trim'), ['john SMITH', 'mary\njane', "o'neil", 'bob'])
+    assert.deepStrictEqual(col('clean'), ['john   SMITH', 'mary jane', "o'neil", 'bob'])
+    assert.deepStrictEqual(col('upper'), ['  JOHN   SMITH ', 'MARY\nJANE', "O'NEIL", 'BOB'])
+    assert.deepStrictEqual(col('proper'), ['  John   Smith ', 'Mary\nJane', "O'neil", 'Bob'])
+    assert.deepStrictEqual(col('lower', 'Area'), ['tower', null, null, 'podium'])
+    const p = A(mess, { type: 'text', columns: ['Qty'], op: 'prefix', value: 'Q' })
+    assert.deepStrictEqual(p.rows.map(r => r[2]), ['Q1,200', 'Q5', 'Qn/a', 'Q2.5'])
+    assert.deepStrictEqual(A(mess, { type: 'text', columns: ['Qty'], op: 'upper' }).rows[1][2], 5) // numbers stay numbers
+})
+
+t('change type: number, whole number, text, date', () => {
+    const num = A(mess, { type: 'changetype', columns: ['Qty'], to: 'number' })
+    assert.deepStrictEqual(num.rows.map(r => r[2]), [1200, 5, 'n/a', 2.5]) // bad value kept by default
+    assert.deepStrictEqual(A(mess, { type: 'changetype', columns: ['Qty'], to: 'number', onError: 'blank' }).rows.map(r => r[2]), [1200, 5, null, 2.5])
+    assert.deepStrictEqual(A(mess, { type: 'changetype', columns: ['Qty'], to: 'integer' }).rows.map(r => r[2]), [1200, 5, 'n/a', 3])
+    assert.strictEqual(E.changeTypeFailures(mess, { columns: ['Qty'], to: 'number' }), 1)
+    const tx = A({ columns: ['N', 'D'], rows: [[7, 45292], [0.1 + 0.2, null]], formats: [null, 'yyyy-mm-dd'] }, { type: 'changetype', columns: ['N', 'D'], to: 'text' })
+    assert.deepStrictEqual(tx.rows, [['7', '2024-01-01'], ['0.3', null]])
+    assert.deepStrictEqual(tx.formats, [null, null])
+    const dates = { columns: ['D'], rows: [['2024-01-01'], ['01/02/2024'], ['1-Feb-24'], ['Feb 1, 2024'], ['31/02/2024'], [45292.75]], formats: [null] }
+    const d = A(dates, { type: 'changetype', columns: ['D'], to: 'date', onError: 'blank' })
+    assert.deepStrictEqual(d.rows.map(r => r[0]), [45292, 45323, 45323, 45323, null, 45292])
+    assert.strictEqual(d.formats[0], 'dd/mm/yyyy')
+    assert.strictEqual(A(dates, { type: 'changetype', columns: ['D'], to: 'date', dateOrder: 'mdy' }).rows[1][0], 45293)
+    assert.strictEqual(E.parseNumberLoose('RM 1,234.50'), 1234.5)
+    assert.strictEqual(E.parseNumberLoose('(150)'), -150)
+    assert.strictEqual(E.parseNumberLoose('12.5%'), 0.125)
+    assert.strictEqual(E.parseNumberLoose('Ab1'), null)
+    assert.strictEqual(E.parseNumberLoose('1,23'), null)
+})
+
+t('extract text: first, last, range, before, after, between, length', () => {
+    const x = (op, extra) => A(mess, Object.assign({ type: 'extract', column: 'Code', op: op, name: 'X' }, extra || {})).rows.map(r => r[4])
+    assert.deepStrictEqual(x('first', { count: 1 }), ['A', 'B', null, 'C'])
+    assert.deepStrictEqual(x('last', { count: 2 }), ['-X', 22, null, '-Z'])
+    assert.deepStrictEqual(x('range', { start: 3, count: 2 }), ['01', 22, null, '3-'])
+    assert.deepStrictEqual(x('before', { delimiter: '-' }), ['A', 'B', null, 'C'])
+    assert.deepStrictEqual(x('before', { delimiter: '-', lastMatch: true }), ['A-01', 'B', null, 'C-3-Y'])
+    assert.deepStrictEqual(x('after', { delimiter: '-' }), ['01-X', 22, null, '3-Y-Z'])
+    assert.deepStrictEqual(x('between', { delimiter: '-', delimiter2: '-' }), ['01', null, null, 3])
+    assert.deepStrictEqual(x('length'), [6, 4, 0, 7])
+    const inPlace = A(mess, { type: 'extract', column: 'Code', op: 'first', count: 1, newColumn: false })
+    assert.deepStrictEqual(inPlace.columns, mess.columns)
+    assert.strictEqual(inPlace.rows[0][0], 'A')
+    assert.throws(() => x('between', { delimiter: '-', delimiter2: '' }), /end delimiter/)
+    assert.throws(() => A(mess, { type: 'extract', column: 'Code', op: 'first', count: 1, name: 'Name' }), /already exists/)
+})
+
+t('round / number math', () => {
+    const nums = { columns: ['V', 'T'], rows: [[1.005, 'x'], [-2.5, 1], [1234.5678, null], ['7', 2]], formats: ['0.00', null] }
+    const m = (op, value, cols) => A(nums, { type: 'math', columns: cols || ['V'], op: op, value: value }).rows.map(r => r[0])
+    assert.deepStrictEqual(m('round', 2), [1.01, -2.5, 1234.57, 7])
+    assert.deepStrictEqual(m('round', 0), [1, -3, 1235, 7])
+    assert.deepStrictEqual(m('round', -2), [0, 0, 1200, 0])
+    assert.deepStrictEqual(m('roundup', 1), [1.1, -2.5, 1234.6, 7])
+    assert.deepStrictEqual(m('rounddown', 0), [1, -2, 1234, 7])
+    assert.deepStrictEqual(m('multiply', '0.1'), [0.1005, -0.25, 123.45678, 0.7])
+    assert.deepStrictEqual(m('abs'), [1.005, 2.5, 1234.5678, 7])
+    assert.deepStrictEqual(A(nums, { type: 'math', columns: ['T'], op: 'add', value: 10 }).rows.map(r => r[1]), ['x', 11, null, 12])
+    assert.throws(() => m('divide', 0), /divide by 0/)
+    assert.throws(() => m('add', 'abc'), /type a number/)
+})
+
+t('remove columns, remove blank rows, keep rows', () => {
+    assert.deepStrictEqual(A(mess, { type: 'removecols', columns: ['Name', 'Area'] }).columns, ['Code', 'Qty'])
+    assert.throws(() => A(mess, { type: 'removecols', columns: mess.columns.slice() }), /every column/)
+    const blanks = { columns: ['A', 'B'], rows: [[1, null], [null, '  '], [null, 2], ['', null]], formats: [null, null] }
+    assert.deepStrictEqual(A(blanks, { type: 'removeblank' }).rows, [[1, null], [null, 2]])
+    assert.deepStrictEqual(A(blanks, { type: 'removeblank', columns: ['A'] }).rows, [[1, null]])
+    const ten = { columns: ['N'], rows: [[1], [2], [3], [4], [5]], formats: [null] }
+    const k = (mode, count, start) => A(ten, { type: 'keeprows', mode: mode, count: count, start: start }).rows.map(r => r[0])
+    assert.deepStrictEqual(k('top', 2), [1, 2])
+    assert.deepStrictEqual(k('bottom', 2), [4, 5])
+    assert.deepStrictEqual(k('bottom', 0), [])
+    assert.deepStrictEqual(k('range', 2, 3), [3, 4])
+    assert.deepStrictEqual(k('removebottom', 1), [1, 2, 3, 4])
+    assert.throws(() => k('top', ''), /how many rows/)
+})
+
+t('transpose: with names and plain', () => {
+    const wide = { columns: ['Region', 'Jan', 'Feb'], rows: [['East', 100, 120], ['West', 90, 95]], formats: [null, '0', '0'] }
+    const tr = A(wide, { type: 'transpose' })
+    assert.deepStrictEqual(tr.columns, ['Region', 'East', 'West'])
+    assert.deepStrictEqual(tr.rows, [['Jan', 100, 90], ['Feb', 120, 95]])
+    assert.deepStrictEqual(A(tr, { type: 'transpose' }).rows, wide.rows) // twice gives the table back
+    const plain = A(wide, { type: 'transpose', useNames: false })
+    assert.deepStrictEqual(plain.columns, ['Column1', 'Column2'])
+    assert.deepStrictEqual(plain.rows, [['East', 'West'], [100, 90], [120, 95]])
+})
+
+t('index column', () => {
+    const i = A(sales, { type: 'index' })
+    assert.deepStrictEqual(i.columns, ['Index', 'ID', 'Prod', 'Qty'])
+    assert.deepStrictEqual(i.rows.map(r => r[0]), [1, 2, 3, 4])
+    const j = A(sales, { type: 'index', name: 'No', start: 10, step: 0.1, position: 'last' })
+    assert.deepStrictEqual(j.rows.map(r => r[3]), [10, 10.1, 10.2, 10.3])
+    assert.throws(() => A(sales, { type: 'index', name: 'Qty' }), /already exists/)
+})
+
+t('every step type has a label, a summary and a default', () => {
+    Object.keys(E.STEP_LABELS).forEach(k => {
+        const s = E.newStep(k)
+        assert.strictEqual(s.type, k)
+        assert.ok(typeof E.stepSummary(s) === 'string' && E.stepSummary(s).length > 2, k)
+    })
+})
+
 console.log(n + ' engine tests passed')

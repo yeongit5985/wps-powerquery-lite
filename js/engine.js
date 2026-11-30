@@ -269,7 +269,21 @@
         promote: 'Use first row as headers',
         demote: 'Use headers as first row',
         skiptop: 'Remove top rows',
-        rowcalc: 'Sum across columns'
+        rowcalc: 'Sum across columns',
+        groupby: 'Group by',
+        replace: 'Replace values',
+        fill: 'Fill down / up',
+        split: 'Split column',
+        combine: 'Merge columns',
+        text: 'Format text',
+        changetype: 'Change type',
+        extract: 'Extract text',
+        math: 'Round / number math',
+        removecols: 'Remove columns',
+        removeblank: 'Remove blank rows',
+        keeprows: 'Keep rows',
+        transpose: 'Transpose',
+        index: 'Index column'
     }
 
     // "Sum across columns" operations -> spreadsheet function
@@ -315,8 +329,48 @@
             case 'skiptop': return 'Remove the first ' + (s.count || 0) + ' row(s)'
             case 'unpivot': return (s.mode === 'other' ? 'Keep ' : 'Unpivot ') + ((s.columns || []).join(', ') || '(no columns)') +
                 (s.mode === 'other' ? ', unpivot the rest' : '')
+            case 'groupby': return 'By ' + ((s.groupBy || []).join(', ') || '(whole table)') + ': ' +
+                ((s.aggs || []).map(a => String(a.name || '').trim() || groupAggName(a)).join(', ') || '(nothing)')
+            case 'replace': return (s.match === 'part' ? 'Replace text ' : 'Replace ') +
+                (isBlank(s.find) || s.find === '' ? 'blanks' : JSON.stringify(String(s.find))) + ' with ' +
+                (isBlank(s.replace) || s.replace === '' ? 'blank' : JSON.stringify(String(s.replace))) + ' in ' + listShort(s.columns)
+            case 'fill': return 'Fill ' + (s.direction === 'up' ? 'up' : 'down') + ' ' + listShort(s.columns)
+            case 'split': {
+                const n = s.chars === undefined || s.chars === '' ? '?' : s.chars
+                const how = s.by === 'chars' ?
+                    (s.at === 'first' ? ' after the first ' + n + ' characters' : s.at === 'last' ? ' before the last ' + n + ' characters' : ' every ' + n + ' characters') :
+                    (s.at === 'first' ? ' at the first ' : s.at === 'last' ? ' at the last ' : ' by ') + delimLabel(s.delimiter)
+                return 'Split ' + (s.column || '?') + how + (s.into === 'rows' ? ' into rows' : '')
+            }
+            case 'combine': return 'Merge ' + listShort(s.columns) + ' into "' + (s.name || 'Merged') + '"'
+            case 'text': return (TEXT_OPS[s.op] || s.op || '?').replace(/ \(.*\)$/, '') +
+                (s.op === 'prefix' || s.op === 'suffix' ? ' "' + (s.value || '') + '"' : '') + ': ' + listShort(s.columns)
+            case 'changetype': return listShort(s.columns) + ' to ' + (TYPES[s.to] || '?')
+            case 'extract': return (EXTRACT_OPS[s.op] || '?') + ' of ' + (s.column || '?') +
+                (s.newColumn === false ? '' : ' as "' + (s.name || 'Extracted') + '"')
+            case 'math': return (MATH_OPS[s.op] || '?').replace(/ \(.*\)$/, '') + (s.op === 'abs' ? '' : ' ' + (isBlank(s.value) ? '' : s.value)) +
+                (s.op === 'round' || s.op === 'roundup' || s.op === 'rounddown' ? ' decimals' : '') + ': ' + listShort(s.columns)
+            case 'removecols': return 'Remove ' + listShort(s.columns)
+            case 'removeblank': return 'Remove rows where ' + ((s.columns || []).length ? listShort(s.columns) + ' are' : 'all cells are') + ' blank'
+            case 'keeprows': return (KEEP_MODES[s.mode] || '?') + ': ' + (s.mode === 'range' ? (s.count || 0) + ' from row ' + (s.start || '?') : (s.count || 0))
+            case 'transpose': return s.useNames === false ? 'Rows become columns' : 'Rows become columns (keep names)'
+            case 'index': return '"' + (s.name || 'Index') + '" = ' + (s.start === undefined || s.start === '' ? 1 : s.start) + ', ' +
+                (s.step === undefined || s.step === '' ? 1 : s.step) + '…'
         }
         return s.type || '?'
+    }
+
+    function listShort(cols) {
+        cols = cols || []
+        if (!cols.length) return '(no columns)'
+        return cols.length > 3 ? cols.slice(0, 3).join(', ') + ' +' + (cols.length - 3) : cols.join(', ')
+    }
+
+    function delimLabel(d) {
+        if (d === '\n') return 'line break'
+        if (d === '\t') return 'tab'
+        if (d === ' ') return 'space'
+        return JSON.stringify(isBlank(d) ? '' : String(d))
     }
 
     function newStep(type) {
@@ -335,6 +389,20 @@
             case 'skiptop': return { type: 'skiptop', count: 1 }
             case 'rowcalc': return { type: 'rowcalc', name: 'Total', op: 'sum', columns: [], format: '', asValues: false }
             case 'unpivot': return { type: 'unpivot', mode: 'other', columns: [], attrName: 'Attribute', valueName: 'Value', skipBlank: true }
+            case 'groupby': return { type: 'groupby', groupBy: [], aggs: [{ name: '', op: 'sum', column: '' }] }
+            case 'replace': return { type: 'replace', columns: [], find: '', replace: '', match: 'whole', ignoreCase: false }
+            case 'fill': return { type: 'fill', columns: [], direction: 'down' }
+            case 'split': return { type: 'split', column: '', by: 'delimiter', delimiter: ',', at: 'each', chars: 3, into: 'columns', trim: true }
+            case 'combine': return { type: 'combine', columns: [], separator: ' ', name: 'Merged', keepOriginal: false, skipBlank: true }
+            case 'text': return { type: 'text', columns: [], op: 'trim', value: '' }
+            case 'changetype': return { type: 'changetype', columns: [], to: 'number', dateOrder: 'dmy', onError: 'keep' }
+            case 'extract': return { type: 'extract', column: '', op: 'first', count: 3, start: 1, delimiter: '-', delimiter2: '', lastMatch: false, newColumn: true, name: 'Extracted' }
+            case 'math': return { type: 'math', columns: [], op: 'round', value: '2' }
+            case 'removecols': return { type: 'removecols', columns: [] }
+            case 'removeblank': return { type: 'removeblank', columns: [] }
+            case 'keeprows': return { type: 'keeprows', mode: 'top', count: 10, start: 1 }
+            case 'transpose': return { type: 'transpose', useNames: true }
+            case 'index': return { type: 'index', name: 'Index', start: 1, step: 1, position: 'first' }
         }
         throw err('Unknown step type: ' + type)
     }
@@ -686,6 +754,581 @@
         return out
     }
 
+    // ---------- transform steps (v1.3.0) ----------
+
+    // Number -> short text without float noise (0.1+0.2 -> "0.3").
+    function numText(n) { return String(Math.round(n * 1e10) / 1e10) }
+
+    function serialToISO(n) {
+        const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n * 86400000))
+        const p = x => (x < 10 ? '0' : '') + x
+        return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate())
+    }
+
+    // Does a number format show a date? ("yyyy-mm-dd", "dd/mm/yyyy", "d-mmm-yy" ...)
+    function looksDateFormat(fmt) {
+        if (!fmt) return false
+        const f = String(fmt).replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '')
+        return /[yd]/i.test(f) && /m/i.test(f) && !/^[#0.,%]+$/.test(f)
+    }
+
+    // A cell as text, the way a person reads it (dates as yyyy-mm-dd).
+    function textOf(v, fmt) {
+        if (isBlank(v)) return ''
+        if (typeof v === 'number') return looksDateFormat(fmt) ? serialToISO(v) : numText(v)
+        if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
+        return String(v)
+    }
+
+    // Text that looks like a plain number becomes a number. Codes like "007" stay text.
+    function autoType(s) {
+        if (s === null || s === undefined) return null
+        if (typeof s !== 'string') return s
+        if (s === '') return null
+        const n = toNum(s)
+        if (n === null) return s
+        const tr = s.trim()
+        if (/^[-+]?0\d/.test(tr) || tr !== s) return s // leading zeros or spaces: keep as typed
+        return n
+    }
+
+    // Round away float noise: 0.30000000000000004 -> 0.3
+    function cleanNum(x) { return x === 0 ? 0 : Number(x.toPrecision(15)) }
+
+    // "1,234.50" "RM 1,200" "(150)" "12%" -> numbers. Returns null when it is not a number.
+    function parseNumberLoose(v) {
+        if (typeof v === 'number') return isFinite(v) ? v : null
+        if (typeof v === 'boolean') return v ? 1 : 0
+        if (isBlank(v)) return null
+        let s = String(v).trim().replace(/[\s ]/g, '')
+        let neg = false, pct = false
+        if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1) }
+        if (/%$/.test(s)) { pct = true; s = s.slice(0, -1) }
+        s = s.replace(/^(RM|MYR|USD|SGD|EUR|GBP|US\$|S\$|\$|€|£|¥|₹)(?=[-+]?[\d.])/i, '') // currency in front
+        if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s.replace(/^[-+]/, ''))) s = s.replace(/,/g, '')
+        let n = toNum(s)
+        if (n === null) return null
+        if (neg) n = -n
+        if (pct) n = cleanNum(n / 100)
+        return n
+    }
+
+    const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 }
+
+    function dateSerial(y, m, d) {
+        if (y < 100) y += y < 50 ? 2000 : 1900
+        if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31)) return null
+        const ms = Date.UTC(y, m - 1, d)
+        const dt = new Date(ms)
+        if (dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null // 31/02 is not a date
+        return Math.round((ms - Date.UTC(1899, 11, 30)) / 86400000)
+    }
+
+    /*
+     * Text or number -> date serial number (the way spreadsheets store dates).
+     *   order: 'dmy' (31/12/2024) or 'mdy' (12/31/2024) for dates written with numbers only.
+     * Understands 2024-12-31, 31/12/2024, 31.12.24, 31-Dec-2024, 31 December 2024, Dec 31, 2024.
+     */
+    function parseDate(v, order) {
+        if (typeof v === 'number') return isFinite(v) && v > 0 ? Math.floor(v) : null
+        if (isBlank(v) || typeof v !== 'string') return null
+        const s = v.trim().replace(/\s+\d{1,2}:\d{2}(:\d{2})?(\s*[ap]m)?$/i, '') // a time part is ignored
+        let m = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/.exec(s)
+        if (m) return dateSerial(+m[1], +m[2], +m[3])
+        m = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2}|\d{4})$/.exec(s)
+        if (m) return order === 'mdy' ? dateSerial(+m[3], +m[1], +m[2]) : dateSerial(+m[3], +m[2], +m[1])
+        m = /^(\d{1,2})[-\s\/.]*([A-Za-z]{3,9})\.?[-\s\/.,]*(\d{2}|\d{4})$/.exec(s)
+        if (m) {
+            const mo = MONTHS[m[2].toLowerCase().slice(0, 3)]
+            return mo ? dateSerial(+m[3], mo, +m[1]) : null
+        }
+        m = /^([A-Za-z]{3,9})\.?[-\s\/.]*(\d{1,2})(st|nd|rd|th)?[-\s\/.,]+(\d{2}|\d{4})$/.exec(s)
+        if (m) {
+            const mo = MONTHS[m[1].toLowerCase().slice(0, 3)]
+            return mo ? dateSerial(+m[4], mo, +m[2]) : null
+        }
+        return null
+    }
+
+    // Ticked columns -> indexes. Throws when none are ticked.
+    function mustColumns(t, cols, where) {
+        if (!cols || !cols.length) throw err(where + ': tick at least one column')
+        return cols.map(c => mustColumn(t, c, where))
+    }
+
+    function intOf(v) {
+        const n = toNum(isBlank(v) ? null : String(v))
+        return n === null ? null : Math.trunc(n)
+    }
+
+    // --- Group By ---
+
+    const GROUP_OPS = {
+        sum: 'Sum', rows: 'Count rows', count: 'Count values (non-blank)', countdistinct: 'Count distinct',
+        avg: 'Average', min: 'Minimum', max: 'Maximum', first: 'First value', join: 'Join text (a, b, c)'
+    }
+    const GROUP_SHORT = { sum: 'Sum', rows: 'Count', count: 'Count', countdistinct: 'Distinct', avg: 'Average', min: 'Min', max: 'Max', first: 'First', join: 'All' }
+
+    function groupAggName(a) {
+        a = a || {}
+        const op = a.op || 'sum'
+        if (op === 'rows') return 'Count'
+        return (GROUP_SHORT[op] || op) + ' of ' + (a.column || '?')
+    }
+
+    function stepGroupBy(t, s) {
+        const gi = (s.groupBy || []).map(c => mustColumn(t, c, 'Group by'))
+        const aggs = s.aggs || []
+        if (!aggs.length) throw err('Group by: add at least one new column (for example Sum of Qty)')
+        const plan = aggs.map((a, k) => {
+            const op = a.op || 'sum'
+            if (!GROUP_OPS[op]) throw err('Group by: unknown operation ' + op)
+            const ci = op === 'rows' ? -1 : mustColumn(t, a.column, 'Group by (new column ' + (k + 1) + ')')
+            return { op, ci, name: String(a.name || '').trim() || groupAggName({ op: op, column: ci >= 0 ? t.columns[ci] : '' }) }
+        })
+        const groups = [], index = new Map()
+        t.rows.forEach(r => {
+            const k = rowKey(r, gi, false)
+            let g = index.get(k)
+            if (g === undefined) { g = groups.length; index.set(k, g); groups.push({ keys: gi.map(i => r[i]), rows: [] }) }
+            groups[g].rows.push(r)
+        })
+        if (!gi.length && !groups.length) groups.push({ keys: [], rows: [] }) // one total row, even for an empty table
+        const columns = gi.map(i => t.columns[i])
+        plan.forEach(p => {
+            if (findColumn(columns, p.name) >= 0) throw err('Group by: two columns are named "' + p.name + '". Give the new column another name.')
+            columns.push(p.name)
+        })
+        const rows = groups.map(g => g.keys.concat(plan.map(p => {
+            if (p.op === 'rows') return g.rows.length
+            return aggregate(g.rows.map(r => r[p.ci]), p.op)
+        })))
+        const noFmt = { rows: 1, count: 1, countdistinct: 1, join: 1 }
+        const formats = gi.map(i => t.formats[i]).concat(plan.map(p => (noFmt[p.op] ? null : t.formats[p.ci] || null)))
+        return { columns, rows, formats }
+    }
+
+    // --- Replace values ---
+
+    function escapeRegExp(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
+
+    function stepReplace(t, s) {
+        const idx = mustColumns(t, s.columns, 'Replace values')
+        const whole = s.match !== 'part'
+        const find = isBlank(s.find) ? '' : String(s.find)
+        const rep = isBlank(s.replace) ? '' : String(s.replace)
+        const ic = !!s.ignoreCase
+        if (!whole && find === '') throw err('Replace values: type the text to find')
+        const out = cloneTable(t)
+        if (whole) {
+            const key = normKey(find, ic)
+            const val = rep === '' ? null : autoType(rep)
+            out.rows.forEach(r => idx.forEach(i => { if (normKey(r[i], ic) === key) r[i] = val }))
+        } else {
+            const re = new RegExp(escapeRegExp(find), 'g' + (ic ? 'i' : ''))
+            out.rows.forEach(r => idx.forEach(i => {
+                const v = r[i]
+                if (isBlank(v)) return
+                const txt = textOf(v, t.formats[i])
+                if (!re.test(txt)) return
+                re.lastIndex = 0
+                const nv = txt.replace(re, () => rep)
+                r[i] = nv === '' ? null : (typeof v === 'string' ? nv : autoType(nv))
+            }))
+        }
+        return out
+    }
+
+    // --- Fill down / up ---
+
+    function stepFill(t, s) {
+        const idx = mustColumns(t, s.columns, 'Fill')
+        const up = s.direction === 'up'
+        const out = cloneTable(t)
+        const n = out.rows.length
+        idx.forEach(i => {
+            let last = null
+            for (let k = 0; k < n; k++) {
+                const r = out.rows[up ? n - 1 - k : k]
+                if (isBlank(r[i])) { if (last !== null) r[i] = last } else last = r[i]
+            }
+        })
+        return out
+    }
+
+    // --- Split column ---
+
+    function splitParts(str, s) {
+        const at = s.at || 'each'
+        if (s.by === 'chars') {
+            const n = intOf(s.chars)
+            if (!(n > 0)) throw err('Split column: type how many characters')
+            if (at === 'first') return str.length > n ? [str.slice(0, n), str.slice(n)] : [str]
+            if (at === 'last') return str.length > n ? [str.slice(0, str.length - n), str.slice(str.length - n)] : [str]
+            const parts = []
+            for (let i = 0; i < str.length; i += n) parts.push(str.slice(i, i + n))
+            return parts.length ? parts : ['']
+        }
+        const d = isBlank(s.delimiter) ? '' : String(s.delimiter)
+        if (d === '') throw err('Split column: type the delimiter')
+        if (at === 'first' || at === 'last') {
+            const i = at === 'first' ? str.indexOf(d) : str.lastIndexOf(d)
+            return i < 0 ? [str] : [str.slice(0, i), str.slice(i + d.length)]
+        }
+        return str.split(d)
+    }
+
+    function stepSplit(t, s) {
+        const ci = mustColumn(t, s.column, 'Split column')
+        const trim = s.trim !== false
+        splitParts('', s) // checks the settings, even on an empty table
+        const cellParts = t.rows.map(r => {
+            if (isBlank(r[ci])) return []
+            let p = splitParts(textOf(r[ci], t.formats[ci]), s)
+            if (trim) p = p.map(x => x.trim())
+            return p.map(x => (x === '' ? null : autoType(x)))
+        })
+        if (s.into === 'rows') {
+            const rows = []
+            t.rows.forEach((r, k) => {
+                const parts = cellParts[k].length ? cellParts[k] : [null]
+                parts.forEach(p => { const nr = r.slice(); nr[ci] = p; rows.push(nr) })
+            })
+            const formats = t.formats.slice()
+            formats[ci] = null
+            return { columns: t.columns.slice(), rows, formats }
+        }
+        let count = 1
+        cellParts.forEach(p => { if (p.length > count) count = p.length })
+        if (count > 200) throw err('Split column: this makes ' + count + ' columns. Check the delimiter, or split into rows.')
+        const before = t.columns.slice(0, ci), after = t.columns.slice(ci + 1)
+        const others = before.concat(after)
+        const names = []
+        for (let k = 0; k < count; k++) names.push(uniqueName(others.concat(names), t.columns[ci] + '.' + (k + 1)))
+        const rows = t.rows.map((r, k) => {
+            const p = cellParts[k]
+            const mid = []
+            for (let j = 0; j < count; j++) mid.push(j < p.length ? p[j] : null)
+            return r.slice(0, ci).concat(mid, r.slice(ci + 1))
+        })
+        return {
+            columns: before.concat(names, after),
+            rows,
+            formats: t.formats.slice(0, ci).concat(names.map(() => null), t.formats.slice(ci + 1))
+        }
+    }
+
+    // --- Merge columns ---
+
+    function stepCombine(t, s) {
+        const cols = s.columns || []
+        if (cols.length < 2) throw err('Merge columns: tick at least two columns')
+        const idx = cols.map(c => mustColumn(t, c, 'Merge columns'))
+        const sep = isBlank(s.separator) ? '' : String(s.separator)
+        const skip = s.skipBlank !== false
+        const values = t.rows.map(r => {
+            let parts = idx.map(i => (isBlank(r[i]) ? null : textOf(r[i], t.formats[i])))
+            parts = skip ? parts.filter(p => p !== null) : parts.map(p => (p === null ? '' : p))
+            const v = parts.join(sep)
+            return v === '' ? null : v
+        })
+        const name = String(s.name || '').trim() || 'Merged'
+        if (s.keepOriginal) {
+            if (findColumn(t.columns, name) >= 0) throw err('Merge columns: a column named "' + name + '" already exists')
+            const out = cloneTable(t)
+            out.columns.push(name)
+            out.formats.push(null)
+            out.rows.forEach((r, k) => r.push(values[k]))
+            return out
+        }
+        // replace the merged columns with one new column, where the first of them was
+        const pos = Math.min.apply(null, idx)
+        const keep = t.columns.map((c, i) => i).filter(i => idx.indexOf(i) < 0)
+        if (findColumn(keep.map(i => t.columns[i]), name) >= 0) throw err('Merge columns: a column named "' + name + '" already exists')
+        const at = keep.filter(i => i < pos).length
+        const columns = keep.map(i => t.columns[i]), formats = keep.map(i => t.formats[i])
+        columns.splice(at, 0, name)
+        formats.splice(at, 0, null)
+        const rows = t.rows.map((r, k) => {
+            const nr = keep.map(i => r[i])
+            nr.splice(at, 0, values[k])
+            return nr
+        })
+        return { columns, rows, formats }
+    }
+
+    // --- Format text ---
+
+    const TEXT_OPS = {
+        trim: 'Trim (remove extra spaces)', clean: 'Clean (line breaks become spaces, remove hidden characters)',
+        upper: 'UPPER CASE', lower: 'lower case', proper: 'Capitalize Each Word',
+        prefix: 'Add text at the start', suffix: 'Add text at the end'
+    }
+
+    function textOp(str, op, val) {
+        switch (op) {
+            case 'trim': return str.replace(/[ \t ]+/g, ' ').replace(/^\s+|\s+$/g, '')
+            case 'clean': return str.replace(/\r\n|\r|\n/g, ' ').replace(/[\u0000-\u001f\u007f​﻿]/g, '').replace(/^\s+|\s+$/g, '')
+            case 'upper': return str.toUpperCase()
+            case 'lower': return str.toLowerCase()
+            case 'proper': return str.toLowerCase().replace(/(^|[^A-Za-z0-9'À-ɏ])([a-zà-ɏ])/g, (m, a, b) => a + b.toUpperCase())
+            case 'prefix': return val + str
+            case 'suffix': return str + val
+        }
+        throw err('Format text: unknown operation ' + op)
+    }
+
+    function stepText(t, s) {
+        const idx = mustColumns(t, s.columns, 'Format text')
+        const op = s.op || 'trim'
+        if (!TEXT_OPS[op]) throw err('Format text: unknown operation ' + op)
+        const val = isBlank(s.value) ? '' : String(s.value)
+        const addsText = op === 'prefix' || op === 'suffix'
+        const out = cloneTable(t)
+        out.rows.forEach(r => idx.forEach(i => {
+            const v = r[i]
+            if (isBlank(v)) return
+            if (typeof v !== 'string' && !addsText) return // numbers and dates are left alone
+            const nv = textOp(textOf(v, t.formats[i]), op, val)
+            r[i] = nv === '' ? null : nv
+        }))
+        if (addsText) idx.forEach(i => { out.formats[i] = null })
+        return out
+    }
+
+    // --- Change type ---
+
+    const TYPES = { number: 'Decimal number', integer: 'Whole number', text: 'Text', date: 'Date' }
+
+    function convertValue(v, fmt, s) {
+        switch (s.to) {
+            case 'number': return parseNumberLoose(v)
+            case 'integer': {
+                const n = parseNumberLoose(v)
+                return n === null ? null : (n < 0 ? -Math.round(-n) : Math.round(n))
+            }
+            case 'text': return textOf(v, fmt)
+            case 'date': return parseDate(v, s.dateOrder)
+        }
+        throw err('Change type: unknown type ' + s.to)
+    }
+
+    // How many filled cells cannot be changed (shown in the editor).
+    function changeTypeFailures(t, s) {
+        let bad = 0
+        if (!t || !TYPES[s.to]) return 0
+        ;(s.columns || []).forEach(c => {
+            const i = findColumn(t.columns, c)
+            if (i < 0) return
+            t.rows.forEach(r => { if (!isBlank(r[i]) && convertValue(r[i], t.formats[i], s) === null) bad++ })
+        })
+        return bad
+    }
+
+    function stepChangeType(t, s) {
+        const idx = mustColumns(t, s.columns, 'Change type')
+        if (!TYPES[s.to]) throw err('Change type: pick a type')
+        const keepBad = s.onError !== 'blank'
+        const out = cloneTable(t)
+        idx.forEach(i => {
+            const fmt = t.formats[i]
+            out.rows.forEach(r => {
+                const v = r[i]
+                if (isBlank(v)) return
+                const nv = convertValue(v, fmt, s)
+                r[i] = nv === null || nv === '' ? (keepBad ? v : null) : nv
+            })
+            if (s.to === 'text') out.formats[i] = null
+            else if (s.to === 'date') out.formats[i] = looksDateFormat(fmt) ? fmt : (s.format || 'dd/mm/yyyy')
+            else out.formats[i] = looksDateFormat(fmt) ? null : fmt
+        })
+        return out
+    }
+
+    // --- Extract text ---
+
+    const EXTRACT_OPS = {
+        first: 'First characters', last: 'Last characters', range: 'Characters from a position',
+        before: 'Text before a delimiter', after: 'Text after a delimiter', between: 'Text between two delimiters',
+        length: 'Length (number of characters)'
+    }
+
+    function extractOne(str, s) {
+        const op = s.op || 'first'
+        const d1 = isBlank(s.delimiter) ? '' : String(s.delimiter)
+        const d2 = isBlank(s.delimiter2) ? '' : String(s.delimiter2)
+        switch (op) {
+            case 'length': return str.length
+            case 'first': return str.slice(0, intOf(s.count))
+            case 'last': { const n = intOf(s.count); return n > 0 ? str.slice(-n) : '' }
+            case 'range': { const st = intOf(s.start) - 1; return str.substr(st, intOf(s.count)) }
+            case 'before': {
+                const i = s.lastMatch ? str.lastIndexOf(d1) : str.indexOf(d1)
+                return i < 0 ? null : str.slice(0, i)
+            }
+            case 'after': {
+                const i = s.lastMatch ? str.lastIndexOf(d1) : str.indexOf(d1)
+                return i < 0 ? null : str.slice(i + d1.length)
+            }
+            case 'between': {
+                const i = s.lastMatch ? str.lastIndexOf(d1) : str.indexOf(d1)
+                if (i < 0) return null
+                const j = str.indexOf(d2, i + d1.length)
+                return j < 0 ? null : str.slice(i + d1.length, j)
+            }
+        }
+        throw err('Extract: unknown operation ' + op)
+    }
+
+    function stepExtract(t, s) {
+        const ci = mustColumn(t, s.column, 'Extract')
+        const op = s.op || 'first'
+        if (!EXTRACT_OPS[op]) throw err('Extract: unknown operation ' + op)
+        if (op === 'first' || op === 'last' || op === 'range') {
+            if (!(intOf(s.count) >= 0) || isBlank(s.count)) throw err('Extract: type how many characters')
+        }
+        if (op === 'range' && !(intOf(s.start) >= 1)) throw err('Extract: the start position must be 1 or more')
+        if ((op === 'before' || op === 'after' || op === 'between') && isBlank(s.delimiter)) throw err('Extract: type the delimiter')
+        if (op === 'between' && isBlank(s.delimiter2)) throw err('Extract: type the end delimiter')
+        const values = t.rows.map(r => {
+            if (isBlank(r[ci])) return op === 'length' ? 0 : null
+            const v = extractOne(textOf(r[ci], t.formats[ci]), s)
+            return typeof v === 'string' ? (v === '' ? null : autoType(v)) : v
+        })
+        const out = cloneTable(t)
+        if (s.newColumn === false) {
+            out.rows.forEach((r, k) => { r[ci] = values[k] })
+            out.formats[ci] = null
+            return out
+        }
+        const name = String(s.name || '').trim() || 'Extracted'
+        if (findColumn(t.columns, name) >= 0) throw err('Extract: a column named "' + name + '" already exists')
+        out.columns.push(name)
+        out.formats.push(null)
+        out.rows.forEach((r, k) => r.push(values[k]))
+        return out
+    }
+
+    // --- Round / number math ---
+
+    const MATH_OPS = {
+        round: 'Round', roundup: 'Round up', rounddown: 'Round down',
+        add: 'Add', subtract: 'Subtract', multiply: 'Multiply by', divide: 'Divide by', abs: 'Absolute value (remove the minus sign)'
+    }
+
+    function roundTo(x, d, mode) {
+        const f = Math.pow(10, d)
+        const y = Number((Math.abs(x) * f).toPrecision(15))
+        const r = mode === 'roundup' ? Math.ceil(y) : mode === 'rounddown' ? Math.floor(y) : Math.round(y)
+        return cleanNum((x < 0 ? -r : r) / f)
+    }
+
+    function stepMath(t, s) {
+        const idx = mustColumns(t, s.columns, 'Number math')
+        const op = s.op || 'round'
+        if (!MATH_OPS[op]) throw err('Number math: unknown operation ' + op)
+        const isRound = op === 'round' || op === 'roundup' || op === 'rounddown'
+        let val = 0
+        if (isRound) {
+            val = isBlank(s.value) || String(s.value).trim() === '' ? 0 : intOf(s.value)
+            if (val === null || val > 15 || val < -15) throw err('Number math: decimal places must be a whole number like 0, 2 or -2')
+        } else if (op !== 'abs') {
+            val = toNum(isBlank(s.value) ? null : String(s.value))
+            if (val === null) throw err('Number math: type a number')
+            if (op === 'divide' && val === 0) throw err('Number math: cannot divide by 0')
+        }
+        const out = cloneTable(t)
+        out.rows.forEach(r => idx.forEach(i => {
+            const n = toNum(r[i])
+            if (n === null) return // text and blanks are left as they are
+            let x
+            switch (op) {
+                case 'add': x = n + val; break
+                case 'subtract': x = n - val; break
+                case 'multiply': x = n * val; break
+                case 'divide': x = n / val; break
+                case 'abs': x = Math.abs(n); break
+                default: x = roundTo(n, val, op)
+            }
+            r[i] = cleanNum(x)
+        }))
+        return out
+    }
+
+    // --- Remove columns / blank rows, keep rows ---
+
+    function stepRemoveCols(t, s) {
+        const drop = mustColumns(t, s.columns, 'Remove columns')
+        const keep = t.columns.map((c, i) => i).filter(i => drop.indexOf(i) < 0)
+        if (!keep.length) throw err('Remove columns: you cannot remove every column')
+        return { columns: keep.map(i => t.columns[i]), rows: t.rows.map(r => keep.map(i => r[i])), formats: keep.map(i => t.formats[i]) }
+    }
+
+    function blankish(v) { return isBlank(v) || (typeof v === 'string' && v.trim() === '') }
+
+    function stepRemoveBlank(t, s) {
+        const idx = (s.columns || []).length ? s.columns.map(c => mustColumn(t, c, 'Remove blank rows')) : t.columns.map((c, i) => i)
+        const out = cloneTable(t)
+        out.rows = out.rows.filter(r => !idx.every(i => blankish(r[i])))
+        return out
+    }
+
+    const KEEP_MODES = { top: 'Keep the first rows', bottom: 'Keep the last rows', range: 'Keep a range of rows', removebottom: 'Remove the last rows' }
+
+    function stepKeepRows(t, s) {
+        const mode = s.mode || 'top'
+        if (!KEEP_MODES[mode]) throw err('Keep rows: unknown option ' + mode)
+        const n = intOf(s.count)
+        if (n === null || n < 0) throw err('Keep rows: type how many rows')
+        const out = cloneTable(t)
+        const len = out.rows.length
+        if (mode === 'top') out.rows = out.rows.slice(0, n)
+        else if (mode === 'bottom') out.rows = n ? out.rows.slice(Math.max(0, len - n)) : []
+        else if (mode === 'removebottom') out.rows = out.rows.slice(0, Math.max(0, len - n))
+        else {
+            const st = intOf(s.start)
+            if (!(st >= 1)) throw err('Keep rows: the first row must be 1 or more')
+            out.rows = out.rows.slice(st - 1, st - 1 + n)
+        }
+        return out
+    }
+
+    // --- Transpose ---
+
+    function headerText(v) { return typeof v === 'number' ? numText(v) : v }
+
+    function stepTranspose(t, s) {
+        if (!t.columns.length) return cloneTable(t)
+        let columns, rows
+        if (s.useNames !== false) {
+            // like: headers to first row -> transpose -> first row to headers
+            if (t.rows.length > 5000) throw err('Transpose: too many rows (' + t.rows.length + ') to become columns')
+            columns = makeHeaders([t.columns[0]].concat(t.rows.map(r => headerText(r[0]))))
+            rows = t.columns.slice(1).map((c, j) => [c].concat(t.rows.map(r => r[j + 1])))
+        } else {
+            if (t.rows.length > 5000) throw err('Transpose: too many rows (' + t.rows.length + ') to become columns')
+            columns = t.rows.map((r, i) => 'Column' + (i + 1))
+            rows = t.columns.map((c, j) => t.rows.map(r => r[j]))
+            if (!columns.length) { columns = ['Column1']; rows = rows.map(() => [null]) }
+        }
+        return { columns, rows, formats: columns.map(() => null) }
+    }
+
+    // --- Index column ---
+
+    function stepIndex(t, s) {
+        const name = String(s.name || '').trim() || 'Index'
+        if (findColumn(t.columns, name) >= 0) throw err('Index column: a column named "' + name + '" already exists')
+        const start = isBlank(s.start) || String(s.start).trim() === '' ? 1 : toNum(String(s.start))
+        const inc = isBlank(s.step) || String(s.step).trim() === '' ? 1 : toNum(String(s.step))
+        if (start === null || inc === null) throw err('Index column: start and step must be numbers')
+        const out = cloneTable(t)
+        const first = s.position !== 'last'
+        if (first) { out.columns.unshift(name); out.formats.unshift(null) } else { out.columns.push(name); out.formats.push(null) }
+        out.rows.forEach((r, k) => { const v = cleanNum(start + k * inc); if (first) r.unshift(v); else r.push(v) })
+        return out
+    }
+
     // "Sum across columns" is a custom column with a generated formula, e.g. =SUM([A],[B],[C])
     function asCustom(s) {
         if (s.type !== 'rowcalc') return s
@@ -716,6 +1359,20 @@
             case 'promote': return stepPromote(t)
             case 'demote': return stepDemote(t)
             case 'skiptop': return stepSkipTop(t, s)
+            case 'groupby': return stepGroupBy(t, s)
+            case 'replace': return stepReplace(t, s)
+            case 'fill': return stepFill(t, s)
+            case 'split': return stepSplit(t, s)
+            case 'combine': return stepCombine(t, s)
+            case 'text': return stepText(t, s)
+            case 'changetype': return stepChangeType(t, s)
+            case 'extract': return stepExtract(t, s)
+            case 'math': return stepMath(t, s)
+            case 'removecols': return stepRemoveCols(t, s)
+            case 'removeblank': return stepRemoveBlank(t, s)
+            case 'keeprows': return stepKeepRows(t, s)
+            case 'transpose': return stepTranspose(t, s)
+            case 'index': return stepIndex(t, s)
         }
         throw err('Unknown step type: ' + s.type)
     }
@@ -759,7 +1416,9 @@
         colLetter, colNumber, isBlank, cloneTable, emptyTable, findColumn, uniqueName, makeHeaders,
         tableFrom2D, leadingBlankRows, toNum, compare, normKey, isoDateToSerial,
         translateFormula, formulaColumns, sourceLabel, sourceShortName,
-        STEP_LABELS, JOIN_KINDS, FILTER_OPS, AGGS, ROW_OPS, ROW_OP_LABELS, asCustom, isFormulaStep, stepSummary, newStep, applyStep, runSteps
+        STEP_LABELS, JOIN_KINDS, FILTER_OPS, AGGS, ROW_OPS, ROW_OP_LABELS, asCustom, isFormulaStep, stepSummary, newStep, applyStep, runSteps,
+        GROUP_OPS, TEXT_OPS, TYPES, EXTRACT_OPS, MATH_OPS, KEEP_MODES, groupAggName, changeTypeFailures,
+        textOf, autoType, parseNumberLoose, parseDate, looksDateFormat, serialToISO, roundTo
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.engine
 })(typeof window !== 'undefined' ? window : globalThis)

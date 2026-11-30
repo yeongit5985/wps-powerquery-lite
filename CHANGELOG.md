@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0
+- 14 new transform steps, like the Power Query "Transform" tab:
+  - **Group by**: one row per group with Sum / Count rows / Count values / Count distinct / Average / Min / Max / First / Join text.
+  - **Replace values**: whole cell or text inside the cell; leave "Find" empty to fill blank cells.
+  - **Fill down / up**: copy the value above (or below) into empty cells.
+  - **Split column**: by a delimiter (each / first / last) or by number of characters; into new columns or new rows.
+  - **Merge columns**: join columns into one with a separator.
+  - **Format text**: trim, clean (line breaks), UPPER, lower, Capitalize Each Word, add text at the start / end.
+  - **Change type**: decimal number, whole number, text, date (understands "1,200", "RM 50", "(150)", "12%", 31/12/2024, 31-Dec-2024 …).
+  - **Extract text**: first / last characters, a range, text before / after / between delimiters, length.
+  - **Round / number math**: round, round up, round down, add, subtract, multiply, divide, absolute value.
+  - **Remove columns**, **Remove blank rows**, **Keep rows** (first N, last N, a range, remove the last N), **Transpose**, **Index column**.
+- The "+ Add step" menu is now grouped: Combine tables, Table shape, Rows, Columns, Change values.
+
 ## 1.2.0
 - New step **Sum across columns** (Sum / Average / Min / Max / Count / Product per row), written as a live `=SUM(...)` formula.
 - Pivot step: **Add a Total column** option (row grand total).

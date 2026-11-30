@@ -1,7 +1,7 @@
 # Power Query Lite for WPS – notes for Claude
 
 A WPS Spreadsheets **JS add-in** (wpsjs, plain JS, no framework, no bundling) that works like Excel Power Query.
-User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.2.0**.
+User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.3.0**.
 
 ## How the user likes to work
 - Use **simple English**.
@@ -11,8 +11,10 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.2.0**.
 ## Code layout
 - `js/engine.js` – all steps, pure logic, no WPS calls (testable in Node). Table = `{columns, rows, formats}`.
   Steps: append, merge (6 join kinds), custom (formula), rowcalc (sum across columns), pivot (+ addTotal), unpivot,
-  promote, demote, skiptop, select, rename, filter, sort, dedupe. `runSteps(..., {liveTail:true})` keeps formula
-  steps at the END as live sheet formulas; formula steps elsewhere are calculated on a hidden scratch sheet.
+  promote, demote, skiptop, select, rename, filter, sort, dedupe; v1.3.0 transform steps: groupby, replace, fill, split,
+  combine (merge columns), text, changetype, extract, math, removecols, removeblank, keeprows, transpose, index.
+  To add a step: STEP_LABELS + stepSummary + newStep + applyStep in engine.js; STEP_HELP + MENU_GROUPS + a form in editor.js.
+  `runSteps(..., {liveTail:true})` keeps formula steps at the END as live sheet formulas; formula steps elsewhere are calculated on a hidden scratch sheet.
 - `js/wpsio.js` – WPS object model: read sources (skips empty rows above the header), write output, evaluate formulas
   on `_PQLite_Temp`, store queries as JSON in very hidden sheet `_PQLite_Queries`.
 - `js/runner.js` – resolve sources, preview, save / refresh / delete queries.
@@ -39,7 +41,7 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.2.0**.
 
 ## Not done yet / ideas
 - Not tested end-to-end inside real WPS beyond: install, enable, editor opens, source preview (v1.0.0).
-  v1.1.0 / v1.2.0 features were tested only with the mock – ask the user for screenshots.
-- No GitHub Release / tag yet (the cloud session was not allowed to create them) – the user can create `v1.2.0` in the GitHub UI.
+  v1.1.0 / v1.2.0 / v1.3.0 features were tested only with the mock – ask the user for screenshots.
+- No GitHub Release / tag yet (the cloud session was not allowed to create them) – the user can create `v1.3.0` in the GitHub UI.
 - Possible next features: import from CSV / other workbooks, multi-column sort in one step, "does not end with" filter,
-  Group By step.
+  conditional column (if/then without a formula), "clean column names" step, undo in the editor.

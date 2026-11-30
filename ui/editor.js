@@ -29,9 +29,29 @@
         promote: 'Row 1 becomes the column names',
         demote: 'Column names go back into the data',
         skiptop: 'Delete title rows at the top',
-        rowcalc: 'Total of several columns in each row'
+        rowcalc: 'Total of several columns in each row',
+        groupby: 'Summarize rows (sum, count…)',
+        replace: 'Change one value to another',
+        fill: 'Copy the value above into blanks',
+        split: 'Cut a column by a symbol',
+        combine: 'Join columns into one',
+        text: 'Trim, clean, UPPER / lower…',
+        changetype: 'Make a column number / text / date',
+        extract: 'Take part of the text',
+        math: 'Round, multiply, divide…',
+        removecols: 'Delete the ticked columns',
+        removeblank: 'Delete empty rows',
+        keeprows: 'First / last N rows, or a range',
+        transpose: 'Rows become columns',
+        index: 'Add 1, 2, 3… numbering'
     }
-    const MENU_ORDER = ['append', 'merge', 'custom', 'rowcalc', 'pivot', 'unpivot', 'promote', 'demote', 'skiptop', 'select', 'rename', 'filter', 'sort', 'dedupe']
+    const MENU_GROUPS = [
+        ['Combine tables', ['append', 'merge']],
+        ['Table shape', ['groupby', 'pivot', 'unpivot', 'transpose', 'promote', 'demote']],
+        ['Rows', ['filter', 'sort', 'dedupe', 'removeblank', 'keeprows', 'skiptop', 'fill']],
+        ['Columns', ['select', 'removecols', 'rename', 'split', 'combine', 'custom', 'rowcalc', 'index']],
+        ['Change values', ['replace', 'text', 'changetype', 'extract', 'math']]
+    ]
 
     // ---------- tiny DOM helpers ----------
 
@@ -225,7 +245,11 @@
         const fn = {
             append: formAppend, merge: formMerge, custom: formCustom, select: formSelect, rename: formRename,
             filter: formFilter, sort: formSort, dedupe: formDedupe, pivot: formPivot, unpivot: formUnpivot,
-            promote: formPromote, demote: formDemote, skiptop: formSkipTop, rowcalc: formRowCalc
+            promote: formPromote, demote: formDemote, skiptop: formSkipTop, rowcalc: formRowCalc,
+            groupby: formGroupBy, replace: formReplace, fill: formFill, split: formSplit, combine: formCombine,
+            text: formText, changetype: formChangeType, extract: formExtract, math: formMath,
+            removecols: formRemoveCols, removeblank: formRemoveBlank, keeprows: formKeepRows,
+            transpose: formTranspose, index: formIndex
         }[step.type]
         if (fn) f.appendChild(fn(step))
         if (S.res && S.res.errorStep === S.sel - 1) f.appendChild(h('div', { class: 'msg error', text: S.res.error }))
@@ -494,6 +518,200 @@
             frow('', checkEl('Skip blank cells', s.skipBlank !== false, v => { s.skipBlank = v; changed(true) })))
     }
 
+    // ---------- transform step forms (v1.3.0) ----------
+
+    function opts(o) { return Object.keys(o).map(k => [k, o[k]]) }
+
+    function colsList(s, opt) {
+        return checkList(columnsBefore(), s.columns || [], next => { s.columns = next; changed(true) }, opt)
+    }
+
+    // columns that have at least one number in them
+    function numericCols() {
+        const t = inputTable()
+        if (!t) return []
+        return t.columns.filter((c, j) => t.rows.some(r => typeof r[j] === 'number'))
+    }
+
+    // Delimiter / separator picker: a list of common ones plus a box to type any text.
+    const TOK = { SP: ' ', NL: '\n', TAB: '\t' }
+    const SPLIT_DELIMS = [[',', 'Comma ,'], [';', 'Semicolon ;'], ['-', 'Dash -'], ['/', 'Slash /'], ['SP', 'Space'], ['NL', 'Line break'], ['TAB', 'Tab']]
+    const JOIN_SEPS = [['SP', 'Space'], [', ', 'Comma and space'], [',', 'Comma ,'], ['-', 'Dash -'], [' - ', 'Space dash space'], ['/', 'Slash /'], ['', 'Nothing'], ['NL', 'Line break']]
+
+    function delimPicker(value, onChange, presets) {
+        value = value === null || value === undefined ? '' : String(value)
+        let tok = value
+        Object.keys(TOK).forEach(k => { if (TOK[k] === value) tok = k })
+        const known = presets.some(p => p[0] === tok)
+        let sel = null
+        const inp = textEl(known ? '' : value, v => { if (sel) sel.value = '__c'; onChange(v, false) },
+            { style: 'width:90px', placeholder: 'or type it', title: 'Type any text as the delimiter' })
+        sel = selectEl(presets.concat([['__c', 'Other (type it)']]), known ? tok : '__c', v => {
+            if (v === '__c') { inp.focus(); return }
+            inp.value = ''
+            onChange(TOK[v] !== undefined ? TOK[v] : v, true)
+        })
+        return [sel, inp]
+    }
+
+    function formGroupBy(s) {
+        const cols = columnsBefore()
+        if (!Array.isArray(s.aggs)) s.aggs = []
+        const tbl = h('table', { class: 'keys' })
+        tbl.appendChild(h('tr', null, h('td', { class: 'muted small', text: 'Operation' }), h('td', { class: 'muted small', text: 'Of column' }),
+            h('td', { class: 'muted small', text: 'New column name' }), h('td')))
+        s.aggs.forEach((a, i) => {
+            tbl.appendChild(h('tr', null,
+                h('td', null, selectEl(opts(E.GROUP_OPS), a.op || 'sum', v => { a.op = v; changed(true) })),
+                h('td', null, a.op === 'rows' ? h('span', { class: 'muted', text: '(counts rows)' }) :
+                    selectEl(cols, a.column || '', v => { a.column = v; changed(true) }, '(column)')),
+                h('td', null, textEl(a.name, v => { a.name = v; changed(false) }, { placeholder: E.groupAggName(a), style: 'width:170px' })),
+                h('td', null, s.aggs.length > 1 ? h('button', { class: 'icon danger', text: '✕', title: 'Remove', onclick: () => { s.aggs.splice(i, 1); changed(true) } }) : null)))
+        })
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Makes one row for each group of rows that have the same values in the ticked columns, with the summaries you choose. Example: group by Area, Sum of Qty. The other columns are dropped.' }),
+            frowTop('Group by', h('div', null,
+                checkList(cols, s.groupBy || [], next => { s.groupBy = next; changed(true) }),
+                h('div', { class: 'help', text: 'Tick none to get one total row for the whole table.' }))),
+            frowTop('New columns', h('div', null, tbl,
+                h('button', { class: 'link', text: '+ Add another summary', onclick: () => { s.aggs.push({ name: '', op: 'sum', column: '' }); changed(true) } }))))
+    }
+
+    function formReplace(s) {
+        const whole = s.match !== 'part'
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Changes values in the ticked columns.' }),
+            frow('Match', selectEl([['whole', 'The whole cell must match'], ['part', 'Replace text inside the cell']], whole ? 'whole' : 'part', v => { s.match = v; changed(true) })),
+            frow('Find', textEl(s.find, v => { s.find = v; changed(false) }, { style: 'width:220px', placeholder: whole ? '(empty = blank cells)' : '' })),
+            frow('Replace with', textEl(s.replace, v => { s.replace = v; changed(false) }, { style: 'width:220px', placeholder: '(empty = blank)' })),
+            frow('', checkEl('Ignore upper / lower case', !!s.ignoreCase, v => { s.ignoreCase = v; changed(true) })),
+            frowTop('Columns', colsList(s)),
+            h('div', { class: 'help', text: whole ? 'Tip: leave Find empty to fill blank cells, for example with 0 or "Unallocated".' :
+                'Every place the text appears is replaced. Example: find "-" and replace with "/".' }))
+    }
+
+    function formFill(s) {
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Fills empty cells with the value above (down) or below (up). Useful when a section name is written only once, or after merged cells.' }),
+            frow('Direction', selectEl([['down', 'Down (copy the value above)'], ['up', 'Up (copy the value below)']], s.direction === 'up' ? 'up' : 'down', v => { s.direction = v; changed(true) })),
+            frowTop('Columns', colsList(s)))
+    }
+
+    function formSplit(s) {
+        const byChars = s.by === 'chars'
+        const atOpts = byChars ?
+            [['each', 'Every N characters'], ['first', 'First N characters, then the rest'], ['last', 'The rest, then the last N characters']] :
+            [['each', 'At each delimiter'], ['first', 'At the first delimiter only (2 parts)'], ['last', 'At the last delimiter only (2 parts)']]
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Cuts one column into several columns (or rows). Example: "A-01-X" split by "-" gives A | 01 | X.' }),
+            frow('Column', selectEl(columnsBefore(), s.column, v => { s.column = v; changed(true) }, '(pick a column)')),
+            frow('Split by', selectEl([['delimiter', 'A delimiter (symbol)'], ['chars', 'Number of characters']], byChars ? 'chars' : 'delimiter', v => { s.by = v; changed(true) })),
+            byChars ? frow('Characters', textEl(s.chars, v => { s.chars = v; changed(false) }, { style: 'width:80px' })) :
+                frow('Delimiter', delimPicker(s.delimiter, (v, full) => { s.delimiter = v; changed(full) }, SPLIT_DELIMS)),
+            frow('Split', selectEl(atOpts, s.at || 'each', v => { s.at = v; changed(true) })),
+            frow('Into', selectEl([['columns', 'New columns (Name.1, Name.2, …)'], ['rows', 'New rows (one row per part)']], s.into === 'rows' ? 'rows' : 'columns', v => { s.into = v; changed(true) })),
+            frow('', checkEl('Remove spaces around each part', s.trim !== false, v => { s.trim = v; changed(true) })))
+    }
+
+    function formCombine(s) {
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Joins the ticked columns into one text column, in the order shown (use the arrows to change it). Example: Area + " - " + Code.' }),
+            frowTop('Columns', colsList(s, { reorder: true })),
+            frow('Separator', delimPicker(s.separator, (v, full) => { s.separator = v; changed(full) }, JOIN_SEPS)),
+            frow('New column name', textEl(s.name, v => { s.name = v; changed(false) }, { style: 'width:220px' })),
+            frow('', checkEl('Keep the original columns', !!s.keepOriginal, v => { s.keepOriginal = v; changed(true) })),
+            frow('', checkEl('Skip blank cells (no double separators)', s.skipBlank !== false, v => { s.skipBlank = v; changed(true) })))
+    }
+
+    function formText(s) {
+        const needsVal = s.op === 'prefix' || s.op === 'suffix'
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Cleans or changes the text in the ticked columns. Numbers and dates are not changed (except when you add text).' }),
+            frow('Operation', selectEl(opts(E.TEXT_OPS), s.op || 'trim', v => { s.op = v; changed(true) })),
+            needsVal ? frow('Text to add', textEl(s.value, v => { s.value = v; changed(false) }, { style: 'width:220px' })) : null,
+            frowTop('Columns', colsList(s)))
+    }
+
+    function formChangeType(s) {
+        const bad = E.changeTypeFailures(inputTable(), s)
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Changes the data type of the ticked columns. Use it for numbers stored as text (like "1,200" or "RM 50"), or dates typed as text.' }),
+            frow('Change to', selectEl(opts(E.TYPES), s.to || 'number', v => { s.to = v; changed(true) })),
+            s.to === 'date' ? frow('Dates are typed as', selectEl([['dmy', 'Day / month / year (31/12/2024)'], ['mdy', 'Month / day / year (12/31/2024)']],
+                s.dateOrder === 'mdy' ? 'mdy' : 'dmy', v => { s.dateOrder = v; changed(true) })) : null,
+            frow('Bad values', selectEl([['keep', 'Keep them as they are'], ['blank', 'Make the cell blank']], s.onError === 'blank' ? 'blank' : 'keep', v => { s.onError = v; changed(true) })),
+            frowTop('Columns', colsList(s)),
+            bad ? h('div', { class: 'msg warn', text: bad + ' cell(s) cannot be changed to ' + String(E.TYPES[s.to]).toLowerCase() + '.' }) : null)
+    }
+
+    function formExtract(s) {
+        const op = s.op || 'first'
+        const needCount = op === 'first' || op === 'last' || op === 'range'
+        const needDelim = op === 'before' || op === 'after' || op === 'between'
+        const isNew = s.newColumn !== false
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Takes part of the text in a column. Example: the first 3 characters of a code, or the text before "-".' }),
+            frow('Column', selectEl(columnsBefore(), s.column, v => { s.column = v; changed(true) }, '(pick a column)')),
+            frow('Take', selectEl(opts(E.EXTRACT_OPS), op, v => { s.op = v; changed(true) })),
+            op === 'range' ? frow('Start at character', textEl(s.start, v => { s.start = v; changed(false) }, { style: 'width:80px' })) : null,
+            needCount ? frow('How many characters', textEl(s.count, v => { s.count = v; changed(false) }, { style: 'width:80px' })) : null,
+            needDelim ? frow(op === 'between' ? 'Start delimiter' : 'Delimiter', textEl(s.delimiter, v => { s.delimiter = v; changed(false) }, { style: 'width:90px' })) : null,
+            op === 'between' ? frow('End delimiter', textEl(s.delimiter2, v => { s.delimiter2 = v; changed(false) }, { style: 'width:90px' })) : null,
+            needDelim ? frow('', checkEl(op === 'between' ? 'Start at the LAST start delimiter' : 'Use the LAST delimiter (not the first)', !!s.lastMatch, v => { s.lastMatch = v; changed(true) })) : null,
+            frow('', checkEl('Add as a new column (untick to replace the column)', isNew, v => { s.newColumn = v; changed(true) })),
+            isNew ? frow('New column name', textEl(s.name, v => { s.name = v; changed(false) }, { style: 'width:220px' })) : null)
+    }
+
+    function formMath(s) {
+        const op = s.op || 'round'
+        const isRound = op === 'round' || op === 'roundup' || op === 'rounddown'
+        const numeric = numericCols()
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Does math on every number in the ticked columns. Text and blank cells are left as they are. The result is a value, not a formula.' }),
+            frow('Operation', selectEl(opts(E.MATH_OPS), op, v => { s.op = v; changed(true) })),
+            op === 'abs' ? null : frow(isRound ? 'Decimal places' : 'Number', textEl(s.value, v => { s.value = v; changed(false) }, { style: 'width:100px' }),
+                isRound ? h('span', { class: 'help', text: '0 = whole numbers, 2 = two decimals, -3 = to the nearest 1000' }) : null),
+            frowTop('Columns', h('div', null, colsList(s),
+                numeric.length ? h('button', { class: 'link small', text: 'Tick all number columns', onclick: () => { s.columns = numeric.slice(); changed(true) } }) : null)))
+    }
+
+    function formRemoveCols(s) {
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Deletes the ticked columns. Unlike "Choose columns", new columns that appear later in the source are kept.' }),
+            colsList(s))
+    }
+
+    function formRemoveBlank(s) {
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Deletes empty rows. Tick none to remove rows where every cell is empty. Tick columns to remove rows where all the ticked columns are empty (for example: no Item and no Qty).' }),
+            colsList(s))
+    }
+
+    function formKeepRows(s) {
+        const mode = s.mode || 'top'
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Keeps or removes rows by their position. Example: remove the last row when it is a total row.' }),
+            frow('Option', selectEl(opts(E.KEEP_MODES), mode, v => { s.mode = v; changed(true) })),
+            mode === 'range' ? frow('First row to keep', textEl(s.start, v => { s.start = v; changed(false) }, { style: 'width:80px' })) : null,
+            frow('Number of rows', textEl(s.count, v => { s.count = v; changed(false) }, { style: 'width:80px' })))
+    }
+
+    function formTranspose(s) {
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Turns rows into columns, and columns into rows.' }),
+            frow('', checkEl('Keep the names: the column names become the first column, and the first column becomes the column names', s.useNames !== false, v => { s.useNames = v; changed(true) })),
+            h('div', { class: 'help', text: 'Untick to work like Power Query Transpose (the names are lost and the columns are called Column1, Column2, …). Number formats such as dates are not kept.' }))
+    }
+
+    function formIndex(s) {
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Adds a column with numbers 1, 2, 3, … (row numbers).' }),
+            frow('Column name', textEl(s.name, v => { s.name = v; changed(false) }, { style: 'width:220px' })),
+            frow('Start at', textEl(s.start, v => { s.start = v; changed(false) }, { style: 'width:80px' })),
+            frow('Step', textEl(s.step, v => { s.step = v; changed(false) }, { style: 'width:80px' })),
+            frow('Position', selectEl([['first', 'First column'], ['last', 'Last column']], s.position === 'last' ? 'last' : 'first', v => { s.position = v; changed(true) })))
+    }
+
     // ---------- steps list ----------
 
     function renderSteps() {
@@ -540,6 +758,9 @@
         const step = E.newStep(type)
         const cols = (S.res && S.res.snapshots[S.sel]) ? S.res.snapshots[S.sel].columns : []
         if (type === 'custom') step.name = E.uniqueName(cols, 'Custom')
+        if (type === 'extract') step.name = E.uniqueName(cols, 'Extracted')
+        if (type === 'index') step.name = E.uniqueName(cols, 'Index')
+        if (type === 'combine') step.name = E.uniqueName(cols, 'Merged')
         if (type === 'append') step.sources.push({ type: 'range', sheet: '', address: '' })
         const at = S.sel // insert after the selected item
         S.query.steps.splice(at, 0, step)
@@ -551,20 +772,19 @@
     function buildAddMenu() {
         const m = document.getElementById('addMenu')
         m.innerHTML = ''
-        MENU_ORDER.forEach(t => m.appendChild(h('button', { onclick: () => addStep(t) },
-            E.STEP_LABELS[t], h('span', { class: 'd', text: STEP_HELP[t] }))))
+        MENU_GROUPS.forEach(g => {
+            m.appendChild(h('div', { class: 'mg', text: g[0] }))
+            g[1].forEach(t => m.appendChild(h('button', { onclick: () => addStep(t), 'data-type': t },
+                E.STEP_LABELS[t], h('span', { class: 'd', text: STEP_HELP[t] }))))
+        })
         document.getElementById('btnAdd').onclick = ev => { ev.stopPropagation(); m.classList.toggle('hidden') }
         document.addEventListener('click', ev => { if (!m.contains(ev.target)) m.classList.add('hidden') })
     }
 
     // ---------- preview grid ----------
 
-    function serialToDate(n) {
-        const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n * 86400000))
-        const p = x => (x < 10 ? '0' : '') + x
-        return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate())
-    }
-    function looksDate(fmt) { return !!fmt && /[yd]/i.test(fmt) && /m/i.test(fmt) && !/^[#0.,%]+$/.test(fmt) }
+    const serialToDate = E.serialToISO
+    const looksDate = E.looksDateFormat
 
     function renderPreview() {
         const body = document.getElementById('pvBody')
