@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Queries</title>
+    <link rel="stylesheet" href="style.css?v=1.2.0">
+    <style>
+        body { padding: 10px; }
+        h1 { font-size: 15px; margin: 0 0 2px; }
+        .toolbar { margin: 10px 0; }
+        .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
+        .card .name { font-weight: 600; font-size: 14px; word-break: break-all; }
+        .card .meta { color: var(--muted); font-size: 12px; margin: 2px 0 6px; word-break: break-all; }
+        .card .acts button { padding: 2px 8px; font-size: 12px; }
+        .card.bad { border-color: var(--danger); }
+        .badge { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--blue-soft); color: var(--blue); margin-left: 4px; font-weight: normal; }
+        .empty { text-align: center; padding: 24px 8px; color: var(--muted); }
+        .tips { margin-top: 14px; font-size: 12px; color: var(--muted); }
+        .tips li { margin-bottom: 4px; }
+    </style>
+</head>
+<body>
+    <h1>Power Query Lite <span class="muted small" id="pqVer"></span></h1>
+    <div class="muted small" id="wbName"></div>
+    <div class="row toolbar">
+        <button class="primary" id="btnNew">+ New query</button>
+        <button id="btnSel" title="New query using the selected range">From selection</button>
+        <button id="btnAll">Refresh all</button>
+    </div>
+    <div id="status"></div>
+    <div id="list"></div>
+    <ul class="tips">
+        <li>Queries are saved inside this workbook (in a hidden sheet), so they stay with the file.</li>
+        <li>Change the source data, then click <b>Refresh</b> to update the result.</li>
+        <li>Custom columns at the end of a query are written as real formulas.</li>
+    </ul>
+
+    <script src="../js/util.js?v=1.2.0"></script>
+    <script src="../js/engine.js?v=1.2.0"></script>
+    <script src="../js/wpsio.js?v=1.2.0"></script>
+    <script src="../js/runner.js?v=1.2.0"></script>
+    <script src="panel.js?v=1.2.0"></script>
+</body>
+</html>

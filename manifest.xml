@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<JsPlugin>
+  <ApiVersion>1.0.0</ApiVersion>
+  <Name>PowerQueryLite</Name>
+  <Description>Power Query style tools: import, append, merge and custom formula columns, with saved queries and refresh.</Description>
+</JsPlugin>

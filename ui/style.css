@@ -1,0 +1,64 @@
+:root {
+    --bg: #f6f7f9;
+    --panel: #ffffff;
+    --line: #dfe3e8;
+    --line-strong: #c5ccd4;
+    --text: #1f2328;
+    --muted: #66707a;
+    --accent: #1f7a4d;
+    --accent-soft: #e5f3ec;
+    --accent-text: #ffffff;
+    --blue: #2f6fb3;
+    --blue-soft: #e8f0fa;
+    --danger: #c0392b;
+    --danger-soft: #fdecea;
+    --warn-soft: #fff6dd;
+    --mono: Consolas, "Cascadia Mono", "Courier New", monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.4 "Segoe UI", "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+}
+button {
+    font: inherit;
+    border: 1px solid var(--line-strong);
+    background: var(--panel);
+    color: var(--text);
+    border-radius: 4px;
+    padding: 4px 10px;
+    cursor: pointer;
+}
+button:hover { border-color: var(--blue); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button.primary:hover { filter: brightness(1.08); }
+button.link { border: none; background: none; color: var(--blue); padding: 2px 4px; }
+button.danger { color: var(--danger); }
+button.icon { padding: 1px 6px; min-width: 24px; }
+button:disabled { opacity: .45; cursor: default; }
+input[type=text], select, textarea {
+    font: inherit;
+    border: 1px solid var(--line-strong);
+    border-radius: 4px;
+    padding: 4px 6px;
+    background: #fff;
+    color: var(--text);
+    min-width: 0;
+}
+input[type=text]:focus, select:focus, textarea:focus { outline: 2px solid var(--blue-soft); border-color: var(--blue); }
+textarea { font-family: var(--mono); resize: vertical; }
+label { user-select: none; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.mono { font-family: var(--mono); }
+.row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.grow { flex: 1 1 auto; }
+.hidden { display: none !important; }
+.err { color: var(--danger); }
+.msg { padding: 6px 10px; border-radius: 4px; margin: 6px 0; }
+.msg.error { background: var(--danger-soft); color: var(--danger); }
+.msg.ok { background: var(--accent-soft); color: var(--accent); }
+.msg.info { background: var(--blue-soft); color: var(--blue); }
+.msg.warn { background: var(--warn-soft); color: #7a5a00; }

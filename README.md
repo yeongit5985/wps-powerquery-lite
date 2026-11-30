@@ -1,0 +1,163 @@
+# Power Query Lite for WPS Spreadsheets
+
+A WPS JS add-in that works like Excel's Power Query.
+
+You build a **query**: a list of steps that turns tables on your sheets into a new result table. The query is saved inside the workbook, so you can **Refresh** it any time the source data changes.
+
+## What it can do
+
+| Step | What it does |
+|---|---|
+| **Source** | Import data from a sheet / range, a Table (ListObject), a named range, or another query |
+| **Append tables** | Stack other tables under this one. Columns are matched by header name. You can add a "Source" column that shows where each row came from |
+| **Merge (join)** | Join another table by one or more key columns. Join kinds: left, inner, right, full outer, left anti, right anti. You pick which columns to bring in |
+| **Custom column** | A new column from a formula, e.g. `=[Qty]*[Price]` |
+| **Sum across columns** | Total of several columns in each row (Sum, Average, Min, Max, Count, Product), e.g. PODIUM + FACILITIES + TOWER. Written as a live `=SUM(...)` formula |
+| **Pivot column** | Each value of one column becomes a new column, filled with Sum / Count / Count distinct / Average / Min / Max / First / Join text |
+| **Unpivot columns** | Turn columns into rows (Attribute + Value). Two modes: *unpivot selected columns* or *unpivot other columns* |
+| **Use first row as headers** / **Use headers as first row** | Promote or demote the header row, like Power Query |
+| Remove top rows | Delete title rows above the real headers |
+| Choose columns | Keep, remove or reorder columns |
+| Rename, Filter, Sort, Remove duplicates | Small clean-up steps |
+
+Other features:
+- Live preview of the data after **every** step (click a step to see it).
+- Move steps up / down, delete them, insert new steps in the middle.
+- "Connection only" queries: not written to a sheet, but other queries can use them.
+- Number formats (dates, money) are copied from the source.
+- Text codes like `007` keep their leading zeros.
+
+## Install
+
+You need **WPS Office for Windows or Linux** (a version that supports JS add-ins, WPS 2019 or newer).
+
+### Option A: no Node.js (simple)
+
+**Windows**
+1. Copy this whole folder to your PC.
+2. Double-click `install\install-windows.bat`.
+3. Close **all** WPS windows (check Task Manager: no "WPS Office" tasks left), then open WPS Spreadsheets.
+4. **Turn the add-in on:** go to **Tools → WPS Add-ins**, click **PowerQueryLite**, click **Enable**, then **OK**. WPS keeps new add-ins off ("Disable status") until you allow them.
+5. You should see a new ribbon tab: **Power Query Lite**. If not, restart WPS once more.
+
+To remove it: `install\uninstall-windows.bat`.
+
+**Linux**
+```bash
+./install/install-linux.sh
+```
+To remove it: `./install/install-linux.sh --uninstall`
+
+The installer copies the add-in to the WPS add-in folder (`%APPDATA%\kingsoft\wps\jsaddons` on Windows, `~/.local/share/Kingsoft/wps/jsaddons` on Linux) and adds one line to `publish.xml` in that folder. Other add-ins are not touched.
+
+### Option B: developer mode (with Node.js)
+
+```bash
+npm install
+```
+```bash
+npx wpsjs debug
+```
+WPS opens with the add-in loaded. Press **F12** in the panel or editor to open the developer tools. To make an installer: `npx wpsjs build`.
+
+## How to use
+
+1. Open `demo/PQLite-Demo.xlsx` to try it (it has sample sheets and a "Read me" sheet with steps to try).
+2. Click **Power Query Lite → New Query** (or select a table and click **From Selection**).
+3. In the editor:
+   - **Source** (step •): pick where the data comes from. Leave the range empty to use all data on the sheet. Empty rows above the header are skipped. If the headers are still wrong, add **Remove top rows** and/or **Use first row as headers**.
+   - Click **+ Add step** to add Append, Merge, Custom column, Pivot, Unpivot, and others.
+   - The new step goes **after the selected step**.
+   - The preview at the bottom shows the data after the selected step. New columns have a green header.
+4. Set the **query name** and the **output sheet** (and the top-left cell). The output sheet is created if it does not exist.
+5. Click **Save & Load**. The result is written to the output sheet.
+6. Click **Power Query Lite → Queries** to open the side panel. There you can **Refresh**, **Edit**, **Go to** or **Delete** each query, or **Refresh all**.
+
+## Custom column formulas
+
+Write a normal WPS formula. Use `[Column Name]` to mean "the value of this column in the same row".
+
+| You type | Meaning |
+|---|---|
+| `=[Qty]*[Price]` | Qty times Price |
+| `=IF([Qty]>10,"Big","Small")` | Any WPS function works |
+| `=[First]&" "&[Last]` | Join text |
+| `=VLOOKUP([ID],Prices!A:B,2,FALSE)` | You can also use other sheets |
+| `=TEXT([Date],"yyyy-mm")` | Month from a date |
+| `=[Total]*1.1` | Use an earlier custom column |
+
+- Click a column chip under the formula box to insert `[Column]`.
+- "Row 2 becomes" shows the real formula that goes into the sheet, e.g. `=D2*G2`.
+- `[@Column]` also works. Text inside quotes is not changed.
+
+**Live formulas or values?**
+- Custom columns at the **end** of the query are written as **real, live formulas** on the output sheet (filled down every row).
+- If other steps come **after** a custom column (for example a filter or a merge), that column is calculated by WPS and written as **values**. Move it to the end if you want live formulas.
+- Tick **Write values only** to always write values.
+
+## Pivot and unpivot
+
+**Pivot column.** Example: Sales has `Region | Month | Sales`.
+Pivot column = `Month`, Values column = `Sales`, Summary = `Sum`:
+
+| Region | Jan | Feb | Mar |
+|---|---|---|---|
+| East | 220 | 120 | |
+
+- Tick **Add a Total column** to get the row total of the new columns (like a PivotTable "Grand Total").
+- By default, rows are grouped by **all other columns** (like Power Query). Untick that to choose the group columns yourself.
+- To make a summary with fewer columns, add a **Choose columns** step before the pivot.
+
+**Unpivot.** Example: Budget has `Region | Jan | Feb | Mar`.
+Mode = *Unpivot OTHER columns*, keep `Region`:
+
+| Region | Attribute | Value |
+|---|---|---|
+| East | Jan | 100 |
+| East | Feb | 120 |
+
+- Rename `Attribute` / `Value` in the step (e.g. `Month` / `Amount`).
+- "Skip blank cells" leaves out empty cells (on by default, like Power Query).
+
+## Where things are saved
+
+- Queries are saved as JSON in a **very hidden sheet** called `_PQLite_Queries` in the workbook. Save the workbook as `.xlsx` or `.et` to keep them.
+- A second very hidden sheet `_PQLite_Temp` is used to calculate formulas. It is always emptied after use.
+- When you refresh, only the old result area is cleared, so other cells on the output sheet are safe.
+
+## Limits
+
+- The first non-empty row of a source is used as the header row. Use the header steps to change that.
+- The output sheet cannot be the same sheet as a source of that query.
+- Importing from other files (CSV, other workbooks, databases) is not included yet.
+- Column names with `]` in them cannot be used in `[Column]` formula references.
+- For many sort levels, add one Sort step per column. The **last** Sort step is the main order.
+- Very large tables (100,000+ rows) work but the preview and refresh will be slower.
+
+## Files
+
+```
+manifest.xml, ribbon.xml, index.html, main.js   WPS add-in entry files
+js/engine.js     the steps (append, merge, pivot, ...). Pure logic, no WPS calls
+js/wpsio.js      reading / writing the workbook, hidden storage, formulas
+js/runner.js     runs, saves and refreshes queries
+js/ribbon.js     ribbon buttons
+ui/editor.*      the query editor window
+ui/panel.*       the Queries side panel
+install/         installers for Windows and Linux
+demo/            demo workbook
+test/            tests (with a fake WPS object model)
+```
+
+## Tests
+
+```bash
+node test/engine.test.js
+```
+```bash
+node test/runner.test.js
+```
+```bash
+node test/ui.check.js
+```
+(the last one needs Playwright and opens the real editor pages with a fake WPS)

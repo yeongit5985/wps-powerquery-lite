@@ -1,0 +1,16 @@
+<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui" onLoad="OnAddinLoad">
+    <ribbon startFromScratch="false">
+        <tabs>
+            <tab id="pqLiteTab" label="Power Query Lite">
+                <group id="pqGetGroup" label="Get &amp; Transform">
+                    <button id="pqBtnPanel" label="Queries" screentip="Show or hide the Queries panel" onAction="OnAction" getImage="GetImage" size="large"/>
+                    <button id="pqBtnNew" label="New Query" screentip="Create a new query" onAction="OnAction" getImage="GetImage" size="large"/>
+                    <button id="pqBtnFromSel" label="From Selection" screentip="New query using the selected range as source" onAction="OnAction" getImage="GetImage" size="large"/>
+                </group>
+                <group id="pqRefreshGroup" label="Refresh">
+                    <button id="pqBtnRefreshAll" label="Refresh All" screentip="Re-run every query in this workbook" onAction="OnAction" getImage="GetImage" size="large"/>
+                </group>
+            </tab>
+        </tabs>
+    </ribbon>
+</customUI>

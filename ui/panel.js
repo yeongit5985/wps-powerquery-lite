@@ -1,0 +1,116 @@
+// Queries panel (task pane).
+(function () {
+    'use strict'
+    const R = PQ.runner, IO = PQ.io
+    const app = () => window.Application
+    let lastWb = '', lastStamp = '', busy = false
+
+    function el(tag, cls, text) {
+        const e = document.createElement(tag)
+        if (cls) e.className = cls
+        if (text !== undefined) e.textContent = text
+        return e
+    }
+
+    function setStatus(text, kind) {
+        const s = document.getElementById('status')
+        s.innerHTML = ''
+        if (!text) return
+        const m = el('div', 'msg ' + (kind || 'info'), text)
+        s.appendChild(m)
+        if (kind === 'ok') setTimeout(() => { if (m.parentNode) m.parentNode.removeChild(m) }, 4000)
+    }
+
+    function timeText(iso) {
+        if (!iso) return 'never refreshed'
+        const d = new Date(iso)
+        if (isNaN(d.getTime())) return ''
+        const pad = n => (n < 10 ? '0' : '') + n
+        return 'refreshed ' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes())
+    }
+
+    function run(label, fn) {
+        if (busy) return
+        busy = true
+        setStatus(label + '...', 'info')
+        setTimeout(() => {
+            try {
+                const msg = fn()
+                setStatus(msg || 'Done', 'ok')
+            } catch (e) {
+                setStatus(e && e.message ? e.message : String(e), 'error')
+            } finally {
+                busy = false
+                R.notifyChanged()
+                render()
+            }
+        }, 20)
+    }
+
+    function render() {
+        const list = document.getElementById('list')
+        const wbEl = document.getElementById('wbName')
+        list.innerHTML = ''
+        let wbName = ''
+        try { wbName = pqActiveWorkbookName() } catch (e) { wbName = '' }
+        lastWb = wbName
+        if (!wbName) { wbEl.textContent = 'No workbook open'; return }
+        wbEl.textContent = 'Workbook: ' + wbName
+        let queries = []
+        try { queries = R.listQueries(wbName) } catch (e) { setStatus(e.message, 'error'); return }
+        if (!queries.length) {
+            list.appendChild(el('div', 'empty', 'No queries yet. Click "New query", or select a table on a sheet and click "From selection".'))
+            return
+        }
+        queries.forEach(q => {
+            const card = el('div', 'card' + (q.lastError ? ' bad' : ''))
+            const name = el('div', 'name', q.name)
+            if (q.loadToSheet === false) name.appendChild(el('span', 'badge', 'connection only'))
+            card.appendChild(name)
+            const where = q.loadToSheet === false ? 'Not loaded to a sheet' :
+                (q.lastOutput ? q.lastOutput.sheet + '!' + q.lastOutput.address : 'Output: ' + R.outputSheetName(q) + ' (not loaded yet)')
+            const rows = q.rowCount !== undefined ? ' · ' + q.rowCount + ' rows' : ''
+            card.appendChild(el('div', 'meta', where + rows + ' · ' + (q.steps || []).length + ' step(s) · ' + timeText(q.lastRefresh)))
+            if (q.lastError) card.appendChild(el('div', 'msg error small', q.lastError))
+            const acts = el('div', 'row acts')
+            const b = (text, fn, cls) => { const x = el('button', cls || '', text); x.onclick = fn; acts.appendChild(x); return x }
+            b('Refresh', () => run('Refreshing ' + q.name, () => {
+                const r = R.refresh(wbName, q.name)
+                return 'Refreshed "' + q.name + '" (' + r.rowCount + ' rows)'
+            }), 'primary')
+            b('Edit', () => pqOpenEditor(q.name, null, wbName))
+            if (q.lastOutput) b('Go to', () => IO.activateSheet(IO.workbook(wbName), q.lastOutput.sheet))
+            b('Delete', () => {
+                if (!confirm('Delete query "' + q.name + '"?\n\nOK = delete the query and clear its output cells.')) return
+                run('Deleting', () => { R.deleteQuery(wbName, q.name, true); return 'Deleted "' + q.name + '"' })
+            }, 'danger')
+            card.appendChild(acts)
+            list.appendChild(card)
+        })
+    }
+
+    document.getElementById('btnNew').onclick = () => pqOpenEditor('', null)
+    document.getElementById('btnSel').onclick = () => {
+        const sel = IO.selectionInfo()
+        if (!sel) { setStatus('Select a range with a header row first.', 'warn'); return }
+        pqOpenEditor('', { type: 'range', sheet: sel.sheet, address: sel.address })
+    }
+    document.getElementById('btnAll').onclick = () => run('Refreshing all', () => {
+        const r = R.refreshAll(pqActiveWorkbookName())
+        if (r.failed.length) throw new Error('Refreshed ' + r.done.length + ', failed ' + r.failed.length + ': ' + r.failed.map(f => f.name).join(', '))
+        return 'Refreshed ' + r.done.length + ' quer' + (r.done.length === 1 ? 'y' : 'ies')
+    })
+
+    // Update when another page saves a query, or the user switches workbook.
+    setInterval(() => {
+        if (busy) return
+        let stamp = '', wb = ''
+        try { stamp = app().PluginStorage.getItem('pq_changed') || '' } catch (e) { /* ignore */ }
+        try { wb = pqActiveWorkbookName() } catch (e) { /* ignore */ }
+        if (stamp !== lastStamp || wb !== lastWb) { lastStamp = stamp; render() }
+    }, 1500)
+
+    try { document.getElementById('pqVer').textContent = 'v' + PQ_VERSION } catch (e) { /* ignore */ }
+    try { lastStamp = app().PluginStorage.getItem('pq_changed') || '' } catch (e) { /* ignore */ }
+    render()
+})()

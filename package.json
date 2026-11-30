@@ -1,0 +1,16 @@
+{
+  "name": "PowerQueryLite",
+  "addonType": "et",
+  "version": "1.2.0",
+  "description": "Power Query style tools for WPS Spreadsheets: import, append, merge, custom formula columns, saved queries with refresh.",
+  "scripts": {
+    "dev": "vite --port 3889",
+    "build": "vite build",
+    "test": "node test/engine.test.js && node test/runner.test.js",
+    "test:ui": "node test/ui.check.js"
+  },
+  "devDependencies": {
+    "vite": "^5.3.1",
+    "wpsjs": "^2.2.3"
+  }
+}

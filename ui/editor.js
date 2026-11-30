@@ -1,0 +1,732 @@
+// Query editor (dialog window).
+(function () {
+    'use strict'
+    const E = PQ.engine, IO = PQ.io, R = PQ.runner
+    const app = () => window.Application
+
+    const S = {
+        wbName: '',
+        originalName: '',   // name when the editor opened ('' for a new query)
+        query: null,
+        queries: [],        // other saved queries in the workbook
+        sel: 0,             // 0 = Source, i + 1 = step i
+        res: null,          // last preview result
+        timer: null,
+        dirty: false
+    }
+
+    const STEP_HELP = {
+        append: 'Stack other tables under this one',
+        merge: 'Join another table by key columns',
+        custom: 'New column from a formula',
+        pivot: 'Column values become new columns',
+        unpivot: 'Columns become rows',
+        select: 'Keep, remove or reorder columns',
+        rename: 'Give a column a new name',
+        filter: 'Keep rows that match a condition',
+        sort: 'Sort by a column',
+        dedupe: 'Keep only the first of equal rows',
+        promote: 'Row 1 becomes the column names',
+        demote: 'Column names go back into the data',
+        skiptop: 'Delete title rows at the top',
+        rowcalc: 'Total of several columns in each row'
+    }
+    const MENU_ORDER = ['append', 'merge', 'custom', 'rowcalc', 'pivot', 'unpivot', 'promote', 'demote', 'skiptop', 'select', 'rename', 'filter', 'sort', 'dedupe']
+
+    // ---------- tiny DOM helpers ----------
+
+    function h(tag, attrs) {
+        const e = document.createElement(tag)
+        if (attrs) {
+            Object.keys(attrs).forEach(k => {
+                const v = attrs[k]
+                if (v === undefined || v === null) return
+                if (k === 'class') e.className = v
+                else if (k === 'text') e.textContent = v
+                else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), v)
+                else if (k === 'value') e.value = v
+                else if (k === 'checked' || k === 'disabled') e[k] = !!v
+                else e.setAttribute(k, v)
+            })
+        }
+        for (let i = 2; i < arguments.length; i++) add(e, arguments[i])
+        return e
+    }
+    function add(parent, c) {
+        if (c === null || c === undefined || c === false) return
+        if (Array.isArray(c)) { c.forEach(x => add(parent, x)); return }
+        parent.appendChild(typeof c === 'string' ? document.createTextNode(c) : c)
+    }
+    function frow(label, ...content) {
+        return h('div', { class: 'frow' }, h('div', { class: 'k', text: label }), content)
+    }
+    function frowTop(label, ...content) {
+        return h('div', { class: 'frow top' }, h('div', { class: 'k', text: label }), content)
+    }
+
+    // <select> from [[value, label], ...]. Keeps an unknown current value visible.
+    function selectEl(options, value, onChange, placeholder) {
+        const s = h('select')
+        if (placeholder !== undefined) s.appendChild(h('option', { value: '', text: placeholder }))
+        let found = false
+        options.forEach(o => {
+            const v = Array.isArray(o) ? o[0] : o, l = Array.isArray(o) ? o[1] : o
+            if (String(v) === String(value)) found = true
+            s.appendChild(h('option', { value: v, text: l }))
+        })
+        if (!found && value) s.appendChild(h('option', { value: value, text: value + ' (missing)' }))
+        s.value = value === undefined || value === null ? '' : value
+        s.addEventListener('change', () => onChange(s.value))
+        return s
+    }
+
+    function textEl(value, onInput, attrs) {
+        const i = h('input', Object.assign({ type: 'text', value: value === undefined || value === null ? '' : value, spellcheck: 'false' }, attrs || {}))
+        i.addEventListener('input', () => onInput(i.value))
+        return i
+    }
+
+    function checkEl(label, checked, onChange, title) {
+        const c = h('input', { type: 'checkbox', checked: checked })
+        c.addEventListener('change', () => onChange(c.checked))
+        return h('label', { class: 'opt', title: title }, c, ' ' + label)
+    }
+
+    // ---------- status bar ----------
+
+    function status(text, kind) {
+        const s = document.getElementById('status')
+        s.className = 'status' + (kind ? ' ' + kind : '')
+        s.textContent = text || ''
+    }
+
+    // ---------- data the forms need ----------
+
+    function wb() { return IO.workbook(S.wbName) }
+
+    function inputTable() { // table that goes INTO the selected step
+        if (!S.res) return null
+        const i = S.sel - 1
+        return S.res.snapshots[i] || null
+    }
+
+    function columnsBefore() {
+        const t = inputTable()
+        return t ? t.columns : []
+    }
+
+    function tryResolve(spec) {
+        if (!spec || !S.res) return { table: null, error: null }
+        try { return { table: S.res.ctx.resolveSource(spec), error: null } } catch (e) { return { table: null, error: e.message } }
+    }
+
+    function changed(full) {
+        S.dirty = true
+        S.pendingFull = S.pendingFull || !!full // a quick text edit must not cancel a pending redraw
+        clearTimeout(S.timer)
+        S.timer = setTimeout(() => {
+            const redraw = S.pendingFull
+            S.pendingFull = false
+            recompute()
+            if (redraw) renderForm()
+        }, full ? 0 : 450)
+    }
+
+    // ---------- source picker (used by Source, Append and Merge) ----------
+
+    function sourcePicker(spec, onChange) {
+        const w = h('span', { class: 'srcpick' })
+        const types = [['range', 'Sheet / range'], ['table', 'Table'], ['name', 'Named range'], ['query', 'Another query']]
+        w.appendChild(selectEl(types, spec.type, v => {
+            Object.keys(spec).forEach(k => delete spec[k])
+            spec.type = v
+            if (v === 'range') { spec.sheet = IO.listSheets(wb())[0] || ''; spec.address = '' }
+            else spec.name = ''
+            onChange(true)
+        }))
+        const book = wb()
+        if (spec.type === 'range') {
+            w.appendChild(selectEl(IO.listSheets(book), spec.sheet, v => { spec.sheet = v; onChange(true) }, '(pick a sheet)'))
+            w.appendChild(textEl(spec.address, v => { spec.address = v.trim(); onChange(false) },
+                { placeholder: 'All data', title: 'Range like A1:F200. Leave empty to use all used cells of the sheet.' }))
+            w.appendChild(h('button', {
+                text: 'Use selection', title: 'Select cells on a sheet first, then click here',
+                onclick: () => {
+                    const sel = IO.selectionInfo()
+                    if (!sel) { status('Select a range on a sheet first.', 'error'); return }
+                    if (sel.workbook && sel.workbook !== S.wbName) { status('The selection is in another workbook (' + sel.workbook + ').', 'error'); return }
+                    spec.sheet = sel.sheet
+                    spec.address = sel.address
+                    onChange(true)
+                }
+            }))
+        } else if (spec.type === 'table') {
+            w.appendChild(selectEl(IO.listTables(book).map(t => [t.name, t.name + ' (' + t.sheet + ')']), spec.name,
+                v => { spec.name = v; onChange(true) }, '(pick a table)'))
+        } else if (spec.type === 'name') {
+            w.appendChild(selectEl(IO.listNames(book), spec.name, v => { spec.name = v; onChange(true) }, '(pick a name)'))
+        } else if (spec.type === 'query') {
+            // hide queries that use this one (that would make a loop)
+            const me = String(S.query.name).toLowerCase(), orig = String(S.originalName).toLowerCase()
+            const ok = S.queries.filter(q => !R.usesQuery(q, S.query.name) && !(orig && R.usesQuery(q, S.originalName)) &&
+                String(q.name).toLowerCase() !== me).map(q => q.name)
+            w.appendChild(selectEl(ok, spec.name, v => { spec.name = v; onChange(true) }, '(pick a query)'))
+        }
+        return w
+    }
+
+    // ---------- column check list (choose / dedupe / unpivot / group by / merge columns) ----------
+
+    function checkList(allCols, chosen, onChange, opts) {
+        opts = opts || {}
+        const box = h('div', { class: 'checklist' })
+        // order: chosen (in their order) first when ordering is allowed, then the rest
+        let order = allCols.slice()
+        if (opts.reorder) order = chosen.filter(c => allCols.indexOf(c) >= 0).concat(allCols.filter(c => chosen.indexOf(c) < 0))
+        order.forEach(c => {
+            const on = chosen.indexOf(c) >= 0
+            const row = h('div', { class: 'ci' })
+            const cb = h('input', { type: 'checkbox', checked: on })
+            cb.addEventListener('change', () => {
+                let next = chosen.filter(x => x !== c)
+                if (cb.checked) {
+                    // keep sheet order when not reordering
+                    next.push(c)
+                    if (!opts.reorder) next = allCols.filter(x => next.indexOf(x) >= 0)
+                }
+                onChange(next)
+            })
+            row.appendChild(cb)
+            row.appendChild(h('span', { class: 'nm', text: c }))
+            if (opts.reorder && on) {
+                const i = chosen.indexOf(c)
+                row.appendChild(h('button', { text: '↑', title: 'Move up', disabled: i === 0, onclick: () => { const n = chosen.slice(); n.splice(i, 1); n.splice(i - 1, 0, c); onChange(n) } }))
+                row.appendChild(h('button', { text: '↓', title: 'Move down', disabled: i === chosen.length - 1, onclick: () => { const n = chosen.slice(); n.splice(i, 1); n.splice(i + 1, 0, c); onChange(n) } }))
+            }
+            box.appendChild(row)
+        })
+        if (!allCols.length) box.appendChild(h('div', { class: 'muted', text: 'No columns (fix the steps above first).' }))
+        const tools = h('div', { class: 'row small' },
+            h('button', { class: 'link', text: 'All', onclick: () => onChange(allCols.slice()) }),
+            h('button', { class: 'link', text: 'None', onclick: () => onChange([]) }))
+        return h('div', null, box, tools)
+    }
+
+    // ---------- forms ----------
+
+    function renderForm() {
+        const f = document.getElementById('form')
+        f.innerHTML = ''
+        if (S.sel === 0) { f.appendChild(formSource()); return }
+        const step = S.query.steps[S.sel - 1]
+        if (!step) { S.sel = 0; renderForm(); return }
+        const title = h('h2', { text: (S.sel) + '. ' + E.STEP_LABELS[step.type] })
+        f.appendChild(title)
+        const fn = {
+            append: formAppend, merge: formMerge, custom: formCustom, select: formSelect, rename: formRename,
+            filter: formFilter, sort: formSort, dedupe: formDedupe, pivot: formPivot, unpivot: formUnpivot,
+            promote: formPromote, demote: formDemote, skiptop: formSkipTop, rowcalc: formRowCalc
+        }[step.type]
+        if (fn) f.appendChild(fn(step))
+        if (S.res && S.res.errorStep === S.sel - 1) f.appendChild(h('div', { class: 'msg error', text: S.res.error }))
+        else if (S.res && S.res.errorStep !== null && S.res.errorStep < S.sel - 1) {
+            f.appendChild(h('div', { class: 'msg warn', text: 'An earlier step has an error, so this step cannot run yet.' }))
+        }
+    }
+
+    function formSource() {
+        const q = S.query
+        const wrap = h('div', null,
+            h('h2', { text: 'Source' }),
+            h('p', { class: 'intro', text: 'Where the data comes from. The first row must be the column headers.' }),
+            frow('Get data from', sourcePicker(q.source, full => changed(full))),
+            h('div', { class: 'help' }, 'Tip: “Another query” lets you build on the result of a saved query (for example a cleaned table you reuse).')
+        )
+        if (S.res && S.res.errorStep === -1) wrap.appendChild(h('div', { class: 'msg error', text: S.res.error }))
+        return wrap
+    }
+
+    function formAppend(s) {
+        const list = h('div', { class: 'box' })
+        ;(s.sources || []).forEach((sp, i) => {
+            list.appendChild(h('div', { class: 'frow' },
+                h('span', { class: 'muted', text: (i + 1) + '.' }),
+                sourcePicker(sp, full => changed(full)),
+                h('button', { class: 'icon danger', text: '✕', title: 'Remove', onclick: () => { s.sources.splice(i, 1); changed(true) } })))
+        })
+        list.appendChild(h('button', {
+            text: '+ Add a table', onclick: () => {
+                s.sources.push({ type: 'range', sheet: IO.listSheets(wb())[0] || '', address: '' })
+                changed(true)
+            }
+        }))
+        const tagOn = !!s.sourceColumn
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Adds the rows of other tables under the current rows. Columns are matched by header name; a column that is missing in one table is left blank.' }),
+            frowTop('Tables to add', list),
+            frow('Source column',
+                checkEl('Add a column showing which table each row came from', tagOn, v => { s.sourceColumn = v ? 'Source' : ''; changed(true) }),
+                tagOn ? textEl(s.sourceColumn, v => { s.sourceColumn = v; changed(false) }, { placeholder: 'Column name' }) : null)
+        )
+    }
+
+    function formMerge(s) {
+        if (!s.source) s.source = { type: 'range', sheet: IO.listSheets(wb())[0] || '', address: '' }
+        const leftCols = columnsBefore()
+        const r = tryResolve(s.source)
+        const rightCols = r.table ? r.table.columns : []
+        const keys = h('table', { class: 'keys' })
+        keys.appendChild(h('tr', null, h('td', { class: 'muted small', text: 'This table' }), h('td'), h('td', { class: 'muted small', text: 'Second table' })))
+        const n = Math.max((s.leftKeys || []).length, (s.rightKeys || []).length, 1)
+        for (let i = 0; i < n; i++) {
+            keys.appendChild(h('tr', null,
+                h('td', null, selectEl(leftCols, s.leftKeys[i] || '', v => {
+                    s.leftKeys[i] = v
+                    // helpful default: same name on the right
+                    if (!s.rightKeys[i] && E.findColumn(rightCols, v) >= 0) s.rightKeys[i] = rightCols[E.findColumn(rightCols, v)]
+                    changed(true)
+                }, '(column)')),
+                h('td', { text: '=' }),
+                h('td', null, selectEl(rightCols, s.rightKeys[i] || '', v => { s.rightKeys[i] = v; changed(true) }, '(column)')),
+                h('td', null, n > 1 ? h('button', { class: 'icon danger', text: '✕', onclick: () => { s.leftKeys.splice(i, 1); s.rightKeys.splice(i, 1); changed(true) } }) : null)))
+        }
+        const keyBox = h('div', null, keys, h('button', { class: 'link', text: '+ Add another key column', onclick: () => { s.leftKeys.push(''); s.rightKeys.push(''); changed(true) } }))
+
+        let colsPart = null
+        if (s.kind === 'leftanti') {
+            colsPart = h('div', { class: 'help', text: 'Left anti keeps only rows of this table that have NO match, so no columns are added.' })
+        } else if (r.table) {
+            const nonKey = rightCols.filter(c => (s.rightKeys || []).indexOf(c) < 0)
+            const chosen = Array.isArray(s.columns) ? s.columns : nonKey
+            colsPart = checkList(rightCols, chosen, next => { s.columns = next; changed(true) })
+        }
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Joins another table to this one, matching rows by key columns (like VLOOKUP, but it can bring many columns and use several keys).' }),
+            frow('Second table', sourcePicker(s.source, full => { s.columns = null; changed(full) })),
+            r.error ? h('div', { class: 'msg error', text: r.error }) : null,
+            frow('Join kind', selectEl(Object.keys(E.JOIN_KINDS).map(k => [k, E.JOIN_KINDS[k]]), s.kind, v => { s.kind = v; changed(true) })),
+            frowTop('Match rows where', keyBox),
+            frow('', checkEl('Ignore upper / lower case', !!s.ignoreCase, v => { s.ignoreCase = v; changed(true) })),
+            frowTop('Columns to add', colsPart || h('span', { class: 'muted', text: 'Pick the second table first.' })),
+            frow('Name prefix', textEl(s.prefix, v => { s.prefix = v; changed(false) }, { placeholder: 'optional, e.g. Prod.' }),
+                h('span', { class: 'help', text: 'Added to the new column names. Without it, only names that clash get a prefix.' }))
+        )
+    }
+
+    function formCustom(s) {
+        const cols = columnsBefore()
+        const ta = h('textarea', { id: 'fFormula', spellcheck: 'false' })
+        ta.value = s.formula || '='
+        const example = h('span', { class: 'example' })
+        const live = h('div', { class: 'help' })
+        function updateExample() {
+            try {
+                example.textContent = E.translateFormula(ta.value, cols, 1, 2)
+                example.classList.remove('err')
+            } catch (e) {
+                example.textContent = e.message
+                example.classList.add('err')
+            }
+        }
+        ta.addEventListener('input', () => { s.formula = ta.value; updateExample(); changed(false) })
+        const chips = h('div', { class: 'chips' })
+        cols.forEach(c => chips.appendChild(h('span', {
+            class: 'chip', text: c, title: 'Insert [' + c + ']',
+            onclick: () => {
+                const ins = '[' + c + ']'
+                const a = ta.selectionStart === undefined ? ta.value.length : ta.selectionStart
+                const b = ta.selectionEnd === undefined ? a : ta.selectionEnd
+                ta.value = ta.value.slice(0, a) + ins + ta.value.slice(b)
+                ta.focus()
+                ta.selectionStart = ta.selectionEnd = a + ins.length
+                s.formula = ta.value
+                updateExample()
+                changed(false)
+            }
+        })))
+        updateExample()
+
+        // is this a live formula on the sheet, or values?
+        const idx = S.query.steps.indexOf(s)
+        const after = S.query.steps.slice(idx + 1)
+        live.textContent = liveText(s)
+
+        const presets = PRESETS
+        const fmtInput = textEl(s.format, v => { s.format = v; changed(false) }, { placeholder: 'General', style: 'width:120px' })
+        const fmtSel = selectEl(presets, presets.some(p => p[0] === (s.format || '')) ? (s.format || '') : '', v => { s.format = v; fmtInput.value = v; changed(false) })
+        return formCustomBody(s, cols, ta, example, chips, fmtSel, fmtInput, live)
+    }
+
+    const PRESETS = [['', 'General'], ['0', '0'], ['0.00', '0.00'], ['#,##0', '#,##0'], ['#,##0.00', '#,##0.00'], ['0%', '0%'], ['yyyy-mm-dd', 'yyyy-mm-dd'], ['dd/mm/yyyy', 'dd/mm/yyyy']]
+
+    // Is a formula column live on the sheet, or written as values?
+    function liveText(s) {
+        const idx = S.query.steps.indexOf(s)
+        const after = S.query.steps.slice(idx + 1)
+        const isTail = after.every(x => E.isFormulaStep(x))
+        return s.asValues ? 'This column is written as plain values.' :
+            isTail ? 'This column will be a live formula on the output sheet.' :
+                'Other steps come after this one, so this column is calculated and written as values. (Move it to the end to keep live formulas.)'
+    }
+
+    function formCustomBody(s, cols, ta, example, chips, fmtSel, fmtInput, live) {
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Adds a new column from a formula. Write it like a normal WPS formula and use [Column Name] for a value in the same row.' }),
+            frow('New column name', textEl(s.name, v => { s.name = v; changed(false) }, { style: 'width:220px' })),
+            frowTop('Formula', h('div', { class: 'formula-wrap' }, ta,
+                h('div', { class: 'row small', style: 'margin-top:4px' }, h('span', { class: 'muted', text: 'Row 2 becomes:' }), example))),
+            frowTop('Insert column', chips),
+            frow('Number format', fmtSel, fmtInput),
+            frow('', checkEl('Write values only (no formulas)', !!s.asValues, v => { s.asValues = v; changed(true) })),
+            live,
+            h('div', { class: 'help', style: 'margin-top:6px' }, 'Examples: ',
+                h('code', { text: '=[Qty]*[Price]' }), ' · ', h('code', { text: '=IF([Qty]>10,"Big","Small")' }), ' · ',
+                h('code', { text: '=[First]&" "&[Last]' }), ' · ', h('code', { text: '=VLOOKUP([ID],Prices!A:B,2,FALSE)' }), ' · ',
+                h('code', { text: '=TEXT([Date],"yyyy-mm")' }))
+        )
+    }
+
+    function formRowCalc(s) {
+        const cols = columnsBefore()
+        const example = h('span', { class: 'example' })
+        const live = h('div', { class: 'help', text: liveText(s) })
+        function updateExample() {
+            try {
+                const c = E.asCustom(s)
+                example.textContent = E.translateFormula(c.formula, cols, 1, 2)
+                example.classList.remove('err')
+            } catch (e) { example.textContent = e.message; example.classList.add('err') }
+        }
+        updateExample()
+        const fmtInput = textEl(s.format, v => { s.format = v; changed(false) }, { placeholder: 'General', style: 'width:120px' })
+        const fmtSel = selectEl(PRESETS, PRESETS.some(p => p[0] === (s.format || '')) ? (s.format || '') : '', v => { s.format = v; fmtInput.value = v; changed(false) })
+        // numbers first: columns that have at least one number in them
+        const t = inputTable()
+        const numeric = cols.filter((c, j) => t && t.rows.some(r => typeof r[j] === 'number'))
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Adds a column that totals the ticked columns in each row (blank cells count as nothing). Example: tick the PODIUM, FACILITIES, TOWER and Unallocated columns to get the total quantity per item.' }),
+            frow('New column name', textEl(s.name, v => { s.name = v; changed(false) }, { style: 'width:220px' })),
+            frow('Operation', selectEl(Object.keys(E.ROW_OP_LABELS).map(k => [k, E.ROW_OP_LABELS[k]]), s.op || 'sum', v => { s.op = v; changed(true) })),
+            frowTop('Columns', h('div', null,
+                checkList(cols, (s.columns || []).filter(c => cols.indexOf(c) >= 0), next => { s.columns = next; changed(true) }),
+                numeric.length ? h('button', { class: 'link small', text: 'Tick all number columns', onclick: () => { s.columns = numeric.slice(); changed(true) } }) : null)),
+            frow('Formula', h('span', { class: 'muted small', text: 'Row 2 becomes:' }), example),
+            frow('Number format', fmtSel, fmtInput),
+            frow('', checkEl('Write values only (no formulas)', !!s.asValues, v => { s.asValues = v; changed(true) })),
+            live)
+    }
+
+    function formSelect(s) {
+        const cols = columnsBefore()
+        const chosen = Array.isArray(s.columns) ? s.columns : cols.slice()
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Tick the columns to keep. Use the arrows to change their order.' }),
+            checkList(cols, chosen, next => { s.columns = next; changed(true) }, { reorder: true }))
+    }
+
+    function formRename(s) {
+        return h('div', null,
+            frow('Column', selectEl(columnsBefore(), s.from, v => { s.from = v; if (!s.to) s.to = v; changed(true) }, '(pick a column)')),
+            frow('New name', textEl(s.to, v => { s.to = v; changed(false) }, { style: 'width:220px' })))
+    }
+
+    function formFilter(s) {
+        const noValue = s.op === 'blank' || s.op === 'notblank'
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Keeps only the rows that match. Text matching ignores upper / lower case. For dates type yyyy-mm-dd.' }),
+            frow('Column', selectEl(columnsBefore(), s.column, v => { s.column = v; changed(true) }, '(pick a column)')),
+            frow('Condition', selectEl(Object.keys(E.FILTER_OPS).map(k => [k, E.FILTER_OPS[k]]), s.op, v => { s.op = v; changed(true) })),
+            noValue ? null : frow('Value', textEl(s.value, v => { s.value = v; changed(false) }, { style: 'width:220px' })))
+    }
+
+    function formSort(s) {
+        return h('div', null,
+            h('p', { class: 'intro', text: 'For more than one sort level, add one Sort step per column: the LAST sort step is the main order.' }),
+            frow('Column', selectEl(columnsBefore(), s.column, v => { s.column = v; changed(true) }, '(pick a column)')),
+            frow('Order', selectEl([['asc', 'A to Z / smallest first'], ['desc', 'Z to A / largest first']], s.desc ? 'desc' : 'asc', v => { s.desc = v === 'desc'; changed(true) })))
+    }
+
+    function formDedupe(s) {
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Removes rows that repeat. Tick the columns to compare, or tick none to compare whole rows. The first row is kept.' }),
+            checkList(columnsBefore(), s.columns || [], next => { s.columns = next; changed(true) }))
+    }
+
+    function formPivot(s) {
+        const cols = columnsBefore()
+        const others = cols.filter(c => c !== s.column && c !== s.values)
+        const groupAll = !Array.isArray(s.groupBy)
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Each different value in the pivot column becomes a new column. The cells are filled with a summary of the values column. Example: Month (Jan, Feb…) becomes columns, filled with Sum of Sales.' }),
+            frow('Pivot column', selectEl(cols, s.column, v => { s.column = v; changed(true) }, '(values become headers)')),
+            frow('Values column', selectEl(cols, s.values, v => { s.values = v; changed(true) }, '(numbers to summarize)')),
+            frow('Summary', selectEl(Object.keys(E.AGGS).map(k => [k, E.AGGS[k]]), s.agg || 'sum', v => { s.agg = v; changed(true) })),
+            frow('Row total', checkEl('Add a Total column (sum of the new columns in each row)', !!s.addTotal, v => { s.addTotal = v; changed(true) }),
+                s.addTotal ? textEl(s.totalName || 'Total', v => { s.totalName = v; changed(false) }, { style: 'width:140px', title: 'Name of the total column' }) : null),
+            frowTop('Group rows by', h('div', null,
+                checkEl('All other columns (like Power Query)', groupAll, v => { s.groupBy = v ? null : others.slice(); changed(true) }),
+                groupAll ? h('div', { class: 'help', text: others.length ? 'Grouped by: ' + others.join(', ') : 'No other columns: one row in total.' }) :
+                    checkList(others, s.groupBy.filter(c => others.indexOf(c) >= 0), next => { s.groupBy = next; changed(true) }))))
+    }
+
+    function formPromote() {
+        return h('p', { class: 'intro', text: 'The first row of the data becomes the column names (like "Use First Row as Headers" in Power Query). Tip: if your headers are lower down, add "Remove top rows" before this step.' })
+    }
+
+    function formDemote() {
+        return h('p', { class: 'intro', text: 'The column names go back into the data as the first row, and the columns are renamed Column1, Column2, … (like "Use Headers as First Row").' })
+    }
+
+    function formSkipTop(s) {
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Deletes rows at the top of the table, for example title rows above the real headers.' }),
+            frow('Rows to remove', textEl(s.count, v => { s.count = v; changed(false) }, { style: 'width:80px' })))
+    }
+
+    function formUnpivot(s) {
+        const cols = columnsBefore()
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Turns columns into rows. Each unpivoted cell becomes one row with the old column name (Attribute) and its value. Useful for month or year columns.' }),
+            frow('Mode', selectEl([['other', 'Unpivot OTHER columns (tick the columns to keep)'], ['selected', 'Unpivot SELECTED columns (tick the columns to unpivot)']], s.mode, v => { s.mode = v; changed(true) })),
+            frowTop(s.mode === 'other' ? 'Keep these columns' : 'Unpivot these', checkList(cols, s.columns || [], next => { s.columns = next; changed(true) })),
+            frow('Attribute name', textEl(s.attrName, v => { s.attrName = v; changed(false) }, { placeholder: 'Attribute' })),
+            frow('Value name', textEl(s.valueName, v => { s.valueName = v; changed(false) }, { placeholder: 'Value' })),
+            frow('', checkEl('Skip blank cells', s.skipBlank !== false, v => { s.skipBlank = v; changed(true) })))
+    }
+
+    // ---------- steps list ----------
+
+    function renderSteps() {
+        const ol = document.getElementById('steps')
+        ol.innerHTML = ''
+        const res = S.res || {}
+        const item = (i, label, sum, bad, skipped) => {
+            const li = h('li', { class: (S.sel === i ? 'sel' : '') + (bad ? ' bad' : '') + (skipped ? ' skipped' : '') },
+                h('span', { class: 'num', text: i === 0 ? '•' : String(i) }),
+                h('div', { class: 'txt' }, h('div', { class: 'lbl', text: label }), h('div', { class: 'sum', text: sum, title: sum })))
+            li.addEventListener('click', () => { S.sel = i; renderSteps(); renderForm(); renderPreview() })
+            return li
+        }
+        ol.appendChild(item(0, 'Source', E.sourceLabel(S.query.source), res.errorStep === -1, false))
+        S.query.steps.forEach((s, k) => {
+            const li = item(k + 1, E.STEP_LABELS[s.type] || s.type, E.stepSummary(s), res.errorStep === k,
+                res.errorStep !== null && res.errorStep !== undefined && res.errorStep < k)
+            const tools = h('div', { class: 'tools' },
+                h('button', { text: '↑', title: 'Move up', disabled: k === 0, onclick: ev => { ev.stopPropagation(); move(k, -1) } }),
+                h('button', { text: '↓', title: 'Move down', disabled: k === S.query.steps.length - 1, onclick: ev => { ev.stopPropagation(); move(k, 1) } }),
+                h('button', { text: '✕', title: 'Delete step', class: 'danger', onclick: ev => { ev.stopPropagation(); removeStep(k) } }))
+            li.appendChild(tools)
+            ol.appendChild(li)
+        })
+    }
+
+    function move(k, d) {
+        const st = S.query.steps
+        const j = k + d
+        if (j < 0 || j >= st.length) return
+        const x = st.splice(k, 1)[0]
+        st.splice(j, 0, x)
+        S.sel = j + 1
+        changed(true)
+    }
+
+    function removeStep(k) {
+        S.query.steps.splice(k, 1)
+        if (S.sel > k) S.sel = Math.max(0, S.sel - 1)
+        changed(true)
+    }
+
+    function addStep(type) {
+        const step = E.newStep(type)
+        const cols = (S.res && S.res.snapshots[S.sel]) ? S.res.snapshots[S.sel].columns : []
+        if (type === 'custom') step.name = E.uniqueName(cols, 'Custom')
+        if (type === 'append') step.sources.push({ type: 'range', sheet: '', address: '' })
+        const at = S.sel // insert after the selected item
+        S.query.steps.splice(at, 0, step)
+        S.sel = at + 1
+        document.getElementById('addMenu').classList.add('hidden')
+        changed(true)
+    }
+
+    function buildAddMenu() {
+        const m = document.getElementById('addMenu')
+        m.innerHTML = ''
+        MENU_ORDER.forEach(t => m.appendChild(h('button', { onclick: () => addStep(t) },
+            E.STEP_LABELS[t], h('span', { class: 'd', text: STEP_HELP[t] }))))
+        document.getElementById('btnAdd').onclick = ev => { ev.stopPropagation(); m.classList.toggle('hidden') }
+        document.addEventListener('click', ev => { if (!m.contains(ev.target)) m.classList.add('hidden') })
+    }
+
+    // ---------- preview grid ----------
+
+    function serialToDate(n) {
+        const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n * 86400000))
+        const p = x => (x < 10 ? '0' : '') + x
+        return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate())
+    }
+    function looksDate(fmt) { return !!fmt && /[yd]/i.test(fmt) && /m/i.test(fmt) && !/^[#0.,%]+$/.test(fmt) }
+
+    function renderPreview() {
+        const body = document.getElementById('pvBody')
+        const title = document.getElementById('pvTitle')
+        const info = document.getElementById('pvInfo')
+        body.innerHTML = ''
+        title.textContent = S.sel === 0 ? 'Preview: Source' : 'Preview: after step ' + S.sel
+        info.textContent = ''
+        if (!S.res) return
+        const t = S.res.snapshots[S.sel]
+        if (!t) {
+            body.appendChild(h('div', { class: 'pv-empty', text: S.res.error ? 'Cannot show data: ' + S.res.error : 'No data' }))
+            return
+        }
+        const prev = S.sel > 0 ? S.res.snapshots[S.sel - 1] : null
+        const MAX = 200
+        info.textContent = t.rows.length + ' rows × ' + t.columns.length + ' columns' + (t.rows.length > MAX ? ' (showing first ' + MAX + ')' : '')
+        const table = h('table', { class: 'grid' })
+        const hr = h('tr', null, h('th', { class: 'rn', text: '#' }))
+        t.columns.forEach(c => hr.appendChild(h('th', { class: prev && prev.columns.indexOf(c) < 0 ? 'new' : '', text: c, title: c })))
+        table.appendChild(h('thead', null, hr))
+        const tb = h('tbody')
+        t.rows.slice(0, MAX).forEach((r, i) => {
+            const tr = h('tr', null, h('td', { class: 'rn', text: String(i + 1) }))
+            r.forEach((v, j) => {
+                let cls = '', txt
+                if (E.isBlank(v)) { cls = 'null'; txt = 'null' }
+                else if (typeof v === 'number') { cls = 'n'; txt = looksDate(t.formats[j]) ? serialToDate(v) : String(Math.round(v * 1e10) / 1e10) }
+                else if (typeof v === 'boolean') txt = v ? 'TRUE' : 'FALSE'
+                else txt = String(v)
+                tr.appendChild(h('td', { class: cls, text: txt, title: txt }))
+            })
+            tb.appendChild(tr)
+        })
+        table.appendChild(tb)
+        if (!t.rows.length) body.appendChild(h('div', { class: 'pv-empty', text: 'The table has no rows at this step.' }))
+        body.appendChild(table)
+    }
+
+    // ---------- run ----------
+
+    function recompute() {
+        status('Calculating…', 'busy')
+        try {
+            S.res = R.preview(wb(), S.query, S.queries)
+            if (S.res.error) status((S.res.errorStep === -1 ? 'Source' : 'Step ' + (S.res.errorStep + 1)) + ': ' + S.res.error, 'error')
+            else {
+                const last = S.res.snapshots[S.res.snapshots.length - 1]
+                status('OK · result has ' + last.rows.length + ' rows and ' + last.columns.length + ' columns' + (S.dirty ? ' · not saved yet' : ''))
+            }
+        } catch (e) {
+            S.res = null
+            status(e.message || String(e), 'error')
+        }
+        renderSteps()
+        renderPreview()
+    }
+
+    // ---------- header (name, output) ----------
+
+    function readHeader() {
+        const q = S.query
+        q.name = document.getElementById('qName').value.trim()
+        q.loadToSheet = !document.getElementById('loadNone').checked
+        q.output = q.output || {}
+        q.output.sheet = document.getElementById('outSheet').value.trim() || q.name
+        q.output.cell = (document.getElementById('outCell').value.trim() || 'A1').toUpperCase()
+    }
+
+    function bindHeader() {
+        const q = S.query
+        const nm = document.getElementById('qName'), sh = document.getElementById('outSheet'), cell = document.getElementById('outCell')
+        nm.value = q.name
+        sh.value = (q.output && q.output.sheet && q.output.sheet !== q.name) ? q.output.sheet : ''
+        sh.placeholder = q.name || 'Sheet name'
+        cell.value = (q.output && q.output.cell) || 'A1'
+        document.getElementById(q.loadToSheet === false ? 'loadNone' : 'loadSheet').checked = true
+        nm.addEventListener('input', () => { sh.placeholder = nm.value || 'Sheet name'; S.dirty = true })
+        ;[sh, cell].forEach(x => x.addEventListener('input', () => { S.dirty = true }))
+        ;['loadNone', 'loadSheet'].forEach(id => document.getElementById(id).addEventListener('change', () => { S.dirty = true }))
+    }
+
+    function save() {
+        readHeader()
+        const q = JSON.parse(JSON.stringify(S.query))
+        if (!q.output.sheet) q.output.sheet = q.name
+        const saved = R.saveQuery(S.wbName, q, S.originalName)
+        S.originalName = saved.name
+        S.query.output = saved.output
+        S.queries = R.listQueries(S.wbName).filter(x => x.name !== saved.name)
+        S.dirty = false
+        R.notifyChanged()
+        return saved
+    }
+
+    function closeWindow() {
+        try { window.close() } catch (e) { /* ignore */ }
+    }
+
+    function bindButtons() {
+        document.getElementById('btnSave').onclick = () => {
+            try { const q = save(); status('Saved "' + q.name + '". Click Save & Load to write the result to the sheet.', 'ok') } catch (e) { status(e.message, 'error') }
+        }
+        document.getElementById('btnLoad').onclick = () => {
+            status('Loading…', 'busy')
+            setTimeout(() => {
+                try {
+                    const q = save()
+                    const done = R.refresh(S.wbName, q.name)
+                    R.notifyChanged()
+                    if (done.lastOutput) IO.activateSheet(wb(), done.lastOutput.sheet)
+                    status('Loaded "' + q.name + '": ' + done.rowCount + ' rows' + (done.lastOutput ? ' to ' + done.lastOutput.sheet + '!' + done.lastOutput.address : ''), 'ok')
+                    window.__pqLoaded = true
+                    setTimeout(closeWindow, 600)
+                } catch (e) { status(e.message, 'error') }
+            }, 20)
+        }
+        document.getElementById('btnCancel').onclick = () => {
+            if (S.dirty && !confirm('Close without saving your changes?')) return
+            closeWindow()
+        }
+    }
+
+    // ---------- start ----------
+
+    function uniqueQueryName(base) {
+        let n = base, k = 1
+        while (R.findQuery(S.queries, n)) n = base + (++k)
+        return n
+    }
+
+    function init() {
+        try { document.getElementById('pqVer').textContent = 'v' + PQ_VERSION } catch (e) { /* ignore */ }
+        let edit = {}
+        try { edit = JSON.parse(app().PluginStorage.getItem('pq_edit') || '{}') || {} } catch (e) { edit = {} }
+        try {
+            S.wbName = edit.workbook || pqActiveWorkbookName()
+            const all = R.listQueries(S.wbName)
+            const found = edit.query ? R.findQuery(all, edit.query) : null
+            if (found) {
+                S.query = JSON.parse(JSON.stringify(found))
+                S.originalName = found.name
+            } else {
+                S.queries = all
+                const src = edit.source || { type: 'range', sheet: IO.listSheets(wb())[0] || '', address: '' }
+                const base = src.type === 'range' && src.sheet ? E.sourceShortName(src) + '_Query' : 'Query'
+                S.query = { name: uniqueQueryName(IO.cleanSheetName(base).replace(/\s+/g, '_')), source: src, steps: [], output: { sheet: '', cell: 'A1' }, loadToSheet: true }
+            }
+            S.query.steps = S.query.steps || []
+            S.queries = all.filter(q => !found || q.name !== found.name)
+            document.title = (found ? 'Edit query: ' : 'New query: ') + S.query.name
+        } catch (e) {
+            status(e.message, 'error')
+            return
+        }
+        bindHeader()
+        bindButtons()
+        buildAddMenu()
+        recompute()
+        renderForm()
+    }
+
+    window.PQEditor = { state: S, recompute, renderForm }
+    init()
+})()
