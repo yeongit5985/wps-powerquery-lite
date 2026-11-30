@@ -17,7 +17,7 @@
     width: 270px; flex: 0 0 270px; display: flex; flex-direction: column;
     background: var(--panel); border-right: 1px solid var(--line); padding: 10px; min-height: 0;
 }
-.side-title { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; }
+.side-title { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; }
 .steps { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1 1 auto; min-height: 60px; }
 .steps li {
     display: flex; gap: 6px; align-items: flex-start; padding: 6px 6px; border-radius: 4px;
@@ -106,3 +106,18 @@
 .status.error { background: var(--danger-soft); color: var(--danger); }
 .status.ok { background: var(--accent-soft); color: var(--accent); }
 .status.busy { color: var(--blue); }
+
+/* collapsible panes */
+.side-title button { font-size: 11px; text-transform: none; letter-spacing: 0; }
+.side-open { display: none; }
+.app.side-collapsed .side { width: 34px; flex-basis: 34px; padding: 6px 4px; }
+.app.side-collapsed .side > :not(.side-open) { display: none; }
+.app.side-collapsed .side-open {
+    display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%;
+    border: none; background: none; color: var(--blue); padding: 4px 0; font-size: 14px;
+}
+.side-open span { writing-mode: vertical-rl; font-size: 12px; letter-spacing: .05em; }
+.app.form-collapsed .form { display: none; }
+.preview-head { align-items: center; }
+.preview-head .grow { flex: 1 1 auto; }
+#btnForm { font-weight: normal; }

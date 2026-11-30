@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.1
+- Query editor: the **Applied steps** list can be hidden ("« Hide", open again with "»"), and the **step settings** above the preview can be hidden ("▲ Hide step settings"), so the preview gets more room. The editor remembers your choice. Adding a new step shows the settings again.
+
 ## 1.3.0
 - 14 new transform steps, like the Power Query "Transform" tab:
   - **Group by**: one row per group with Sum / Count rows / Count values / Count distinct / Average / Min / Max / First / Join text.

@@ -766,6 +766,7 @@
         S.query.steps.splice(at, 0, step)
         S.sel = at + 1
         document.getElementById('addMenu').classList.add('hidden')
+        setForm(false)
         changed(true)
     }
 
@@ -908,6 +909,35 @@
         }
     }
 
+    // ---------- collapsible panes ----------
+
+    function pref(key, val) { // remembered per computer; never required
+        try {
+            if (val === undefined) return window.localStorage.getItem('pq_' + key) === '1'
+            window.localStorage.setItem('pq_' + key, val ? '1' : '0')
+        } catch (e) { /* storage blocked */ }
+        return false
+    }
+
+    function setSide(collapsed) {
+        document.querySelector('.app').classList.toggle('side-collapsed', collapsed)
+        pref('sideCollapsed', collapsed)
+    }
+
+    function setForm(collapsed) {
+        document.querySelector('.app').classList.toggle('form-collapsed', collapsed)
+        document.getElementById('btnForm').textContent = collapsed ? '▼ Show step settings' : '▲ Hide step settings'
+        pref('formCollapsed', collapsed)
+    }
+
+    function bindPanes() {
+        document.getElementById('btnSide').onclick = () => setSide(true)
+        document.getElementById('btnSideOpen').onclick = () => setSide(false)
+        document.getElementById('btnForm').onclick = () => setForm(!document.querySelector('.app').classList.contains('form-collapsed'))
+        setSide(pref('sideCollapsed'))
+        setForm(pref('formCollapsed'))
+    }
+
     // ---------- start ----------
 
     function uniqueQueryName(base) {
@@ -942,6 +972,7 @@
         }
         bindHeader()
         bindButtons()
+        bindPanes()
         buildAddMenu()
         recompute()
         renderForm()

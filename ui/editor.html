@@ -3,8 +3,8 @@
 <head>
     <meta charset="utf-8">
     <title>Query editor</title>
-    <link rel="stylesheet" href="style.css?v=1.3.0">
-    <link rel="stylesheet" href="editor.css?v=1.3.0">
+    <link rel="stylesheet" href="style.css?v=1.3.1">
+    <link rel="stylesheet" href="editor.css?v=1.3.1">
 </head>
 <body>
     <div class="app">
@@ -32,8 +32,10 @@
         </header>
 
         <div class="main">
-            <aside class="side">
-                <div class="side-title">Applied steps</div>
+            <aside class="side" id="side">
+                <button id="btnSideOpen" class="side-open" title="Show the steps list">»<span>Steps</span></button>
+                <div class="side-title"><span>Applied steps</span>
+                    <button id="btnSide" class="link" title="Hide the steps list (more room for the preview)">« Hide</button></div>
                 <ol id="steps" class="steps"></ol>
                 <div class="add-wrap">
                     <button id="btnAdd" class="primary add-btn">+ Add step</button>
@@ -51,6 +53,8 @@
                     <div class="preview-head">
                         <span id="pvTitle">Preview</span>
                         <span id="pvInfo" class="muted"></span>
+                        <span class="grow"></span>
+                        <button id="btnForm" class="link small" title="Hide or show the step settings above the preview"></button>
                     </div>
                     <div id="pvBody" class="preview-body"></div>
                 </div>
@@ -59,10 +63,10 @@
         <footer id="status" class="status"></footer>
     </div>
 
-    <script src="../js/util.js?v=1.3.0"></script>
-    <script src="../js/engine.js?v=1.3.0"></script>
-    <script src="../js/wpsio.js?v=1.3.0"></script>
-    <script src="../js/runner.js?v=1.3.0"></script>
-    <script src="editor.js?v=1.3.0"></script>
+    <script src="../js/util.js?v=1.3.1"></script>
+    <script src="../js/engine.js?v=1.3.1"></script>
+    <script src="../js/wpsio.js?v=1.3.1"></script>
+    <script src="../js/runner.js?v=1.3.1"></script>
+    <script src="editor.js?v=1.3.1"></script>
 </body>
 </html>
