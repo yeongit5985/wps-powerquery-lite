@@ -85,6 +85,55 @@ const init = mock + `
     await add('Append tables')
     await page.screenshot({ path: path.join(shots, 'editor-append.png') })
 
+    // 5b. every new transform step: the form opens without page errors
+    await page.evaluate(() => sessionStorage.setItem('pq_edit_override', JSON.stringify({ workbook: 'Demo.xlsx', query: '', source: { type: 'range', sheet: 'Sales', address: '' } })))
+    await page.reload()
+    await page.waitForSelector('#steps li')
+    const newTypes = ['groupby', 'replace', 'fill', 'split', 'combine', 'text', 'changetype', 'extract', 'math', 'removecols', 'removeblank', 'keeprows', 'transpose', 'index']
+    const formTitles = []
+    for (const ty of newTypes) {
+        await page.click('#steps li >> nth=0')
+        await page.click('#btnAdd')
+        await page.click(`#addMenu button[data-type="${ty}"]`)
+        await page.waitForTimeout(30)
+        formTitles.push(await page.textContent('#form h2'))
+        await page.click('#steps li.sel .tools button.danger')
+        await page.waitForTimeout(30)
+    }
+    console.log('new step forms:', formTitles.join(' | '))
+
+    // 5c. group by Region, Sum of Qty + Count rows
+    await page.click('#btnAdd'); await page.click('#addMenu button[data-type="groupby"]'); await page.waitForTimeout(50)
+    await page.locator('#form .checklist .ci:has-text("Region") input').check()
+    await page.waitForTimeout(50)
+    await page.locator('#form table.keys select').nth(1).selectOption('Qty')
+    await page.click('#form button:has-text("+ Add another summary")')
+    await page.locator('#form table.keys select').nth(2).selectOption('rows')
+    await page.waitForTimeout(100)
+    const gHead = await page.$$eval('.grid thead th', ths => ths.map(t => t.textContent))
+    const gRows = await page.$$eval('.grid tbody tr', trs => trs.map(tr => Array.from(tr.children).slice(1).map(td => td.textContent).join('/')))
+    console.log('group by:', gHead.join(','), '|', gRows.join('  '))
+    await page.screenshot({ path: path.join(shots, 'editor-groupby.png') })
+
+    // 5d. split ProductID after the first 1 character, then change the number part to a number
+    await page.click('#steps li >> nth=0')
+    await page.click('#btnAdd'); await page.click('#addMenu button[data-type="split"]'); await page.waitForTimeout(50)
+    await page.locator('#form select').nth(0).selectOption('ProductID')
+    await page.locator('#form select').nth(1).selectOption('chars')
+    await page.waitForTimeout(50)
+    await page.fill('#form input[type=text] >> nth=0', '1')
+    await page.locator('#form select').nth(2).selectOption('first')
+    await page.waitForTimeout(600)
+    const sHead = await page.$$eval('.grid thead th', ths => ths.map(t => t.textContent))
+    const sCell = await page.$$eval('.grid tbody tr:first-child td', tds => tds.map(t => t.textContent))
+    console.log('split:', sHead.join(','), '|', sCell.join(','))
+    await page.screenshot({ path: path.join(shots, 'editor-split.png') })
+    // the step list shows all steps with summaries
+    console.log('steps:', (await page.$$eval('#steps li .sum', x => x.map(e => e.textContent))).join(' | '))
+    await page.click('#btnAdd')
+    await page.screenshot({ path: path.join(shots, 'editor-menu-1.3.png') })
+    await page.mouse.click(1150, 740) // click outside closes the menu
+
     // 6. panel with the saved query
     const p2 = await browser.newPage({ viewport: { width: 340, height: 600 } })
     p2.on('pageerror', e => errors.push('panel: ' + e.message))

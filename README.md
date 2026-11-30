@@ -16,8 +16,22 @@ You build a **query**: a list of steps that turns tables on your sheets into a n
 | **Pivot column** | Each value of one column becomes a new column, filled with Sum / Count / Count distinct / Average / Min / Max / First / Join text |
 | **Unpivot columns** | Turn columns into rows (Attribute + Value). Two modes: *unpivot selected columns* or *unpivot other columns* |
 | **Use first row as headers** / **Use headers as first row** | Promote or demote the header row, like Power Query |
+| **Group by** | One row per group (e.g. per Area) with Sum / Count rows / Count values / Count distinct / Average / Min / Max / First / Join text |
+| **Transpose** | Rows become columns. By default the column names are kept (they become the first column) |
 | Remove top rows | Delete title rows above the real headers |
+| **Keep rows** | Keep the first N rows, the last N rows or a range, or remove the last N rows (e.g. a TOTAL row) |
+| **Remove blank rows** | Delete empty rows (whole row, or only the ticked columns) |
+| **Fill down / up** | Copy the value above (or below) into empty cells, e.g. a section name written only once |
 | Choose columns | Keep, remove or reorder columns |
+| **Remove columns** | Delete the ticked columns (new columns in the source are kept) |
+| **Split column** | Cut a column by a delimiter (`,` `-` space, line break, any text) or by number of characters, into columns or rows |
+| **Merge columns** | Join columns into one text column with a separator |
+| **Index column** | Add 1, 2, 3, … numbering |
+| **Replace values** | Change one value to another (whole cell or text inside), or fill blank cells |
+| **Format text** | Trim, Clean (line breaks), UPPER, lower, Capitalize Each Word, add text at the start / end |
+| **Change type** | Make a column a decimal number, whole number, text or date. Understands `1,200`, `RM 50`, `(150)`, `12%`, `31/12/2024`, `31-Dec-2024` |
+| **Extract text** | First / last characters, characters from a position, text before / after / between delimiters, length |
+| **Round / number math** | Round, round up, round down (any decimals, also -2 for hundreds), add, subtract, multiply, divide, absolute value |
 | Rename, Filter, Sort, Remove duplicates | Small clean-up steps |
 
 Other features:
@@ -118,6 +132,22 @@ Mode = *Unpivot OTHER columns*, keep `Region`:
 
 - Rename `Attribute` / `Value` in the step (e.g. `Month` / `Amount`).
 - "Skip blank cells" leaves out empty cells (on by default, like Power Query).
+
+## Cleaning a BQ sheet (example)
+
+A typical BQ sheet has a section name only on its first row, extra spaces and line breaks, quantities typed as text, and a TOTAL row at the end. These steps clean it:
+
+1. **Keep rows** → *Remove the last rows*, 1 (drops the TOTAL row).
+2. **Remove blank rows** (tick nothing = rows where every cell is empty).
+3. **Fill down** → tick `Section`.
+4. **Format text** → *Clean*, then **Format text** → *Trim* on the text columns.
+5. **Change type** → *Decimal number* on the quantity columns ("1,200" becomes 1200).
+6. **Group by** → group by `Section`, Sum of each quantity column.
+
+Notes:
+- Split, Extract and Replace turn text that looks like a plain number (`22`) into a number, but codes with leading zeros (`007`) stay text.
+- Change type: choose what happens to values that cannot be changed (keep them, or make the cell blank). The editor shows how many there are.
+- Group by and Sum: a group with no numbers gives a blank cell (like Power Query).
 
 ## Where things are saved
 

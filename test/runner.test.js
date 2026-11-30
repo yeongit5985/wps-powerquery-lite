@@ -180,4 +180,64 @@ t('sum across area columns on a BQ-style sheet (live SUM formula)', () => {
     assert.strictEqual(o.Range('F2').NumberFormat, '#,##0')
 })
 
+t('transform steps on a BQ-style sheet: fill down, clean, change type, group by, live total at the end', () => {
+    wb.addSheet('BQ2', [
+        [null, null, null, null],
+        ['Section', 'Item', 'Area', 'Qty'],
+        ['A) STAIR', 'A.1', ' podium ', '1,200'],
+        [null, 'A.2', 'TOWER', 30],
+        [null, null, null, null],
+        ['B) WALLS', 'B.1', 'tower', 'n/a'],
+        [null, 'B.2', 'Podium\n', 5.5],
+        ['TOTAL', null, null, 1235.5]
+    ])
+    R.saveQuery(WB, {
+        name: 'BQSummary', source: { type: 'range', sheet: 'BQ2' },
+        steps: [
+            { type: 'keeprows', mode: 'removebottom', count: 1 },
+            { type: 'removeblank', columns: [] },
+            { type: 'fill', columns: ['Section'], direction: 'down' },
+            { type: 'text', columns: ['Area'], op: 'clean' },
+            { type: 'text', columns: ['Area'], op: 'proper' },
+            { type: 'changetype', columns: ['Qty'], to: 'number', onError: 'blank' },
+            { type: 'groupby', groupBy: ['Section', 'Area'], aggs: [{ op: 'sum', column: 'Qty', name: 'Qty' }, { op: 'rows', name: 'Items' }] },
+            { type: 'index', name: 'No' },
+            { type: 'custom', name: 'Qty x2', formula: '=[Qty]*2' }
+        ],
+        output: { sheet: 'BQSummary', cell: 'A1' }
+    })
+    const res = R.refresh(WB, 'BQSummary')
+    assert.strictEqual(res.rowCount, 4)
+    const o = wb.Worksheets.Item('BQSummary')
+    assert.deepStrictEqual(o.Range('A1:F5').Value2, [
+        ['No', 'Section', 'Area', 'Qty', 'Items', 'Qty x2'],
+        [1, 'A) STAIR', 'Podium', 1200, 1, 2400],
+        [2, 'A) STAIR', 'Tower', 30, 1, 60],
+        [3, 'B) WALLS', 'Tower', null, 1, 0], // only bad values: sum is blank, like Power Query
+        [4, 'B) WALLS', 'Podium', 5.5, 1, 11]
+    ])
+    assert.strictEqual(o.Range('F2').Formula, '=D2*2')
+})
+
+t('split, merge columns, extract and text codes are written as text, not numbers', () => {
+    R.saveQuery(WB, {
+        name: 'Codes', source: { type: 'table', name: 'tblProducts' },
+        steps: [
+            { type: 'combine', columns: ['ProductID', 'Code'], separator: '-', name: 'Key', keepOriginal: true },
+            { type: 'split', column: 'Key', delimiter: '-' },
+            { type: 'extract', column: 'Name', op: 'first', count: 2, name: 'Short' },
+            { type: 'math', columns: ['Price'], op: 'multiply', value: '1.06' },
+            { type: 'math', columns: ['Price'], op: 'round', value: '1' }
+        ],
+        output: { sheet: 'Codes', cell: 'A1' }
+    })
+    R.refresh(WB, 'Codes')
+    const o = wb.Worksheets.Item('Codes')
+    assert.deepStrictEqual(o.Range('A1:G1').Value2[0], ['ProductID', 'Name', 'Price', 'Code', 'Key.1', 'Key.2', 'Short'])
+    // parts with leading zeros ("007") stay text; a plain "123" becomes a number
+    assert.deepStrictEqual(o.Range('F2:F4').Value2.map(r => r[0]), ['007', '010', 123])
+    assert.deepStrictEqual(o.Range('C2:C4').Value2.map(r => r[0]), [1.6, 12.7, 31.8])
+    assert.deepStrictEqual(o.Range('G2:G4').Value2.map(r => r[0]), ['Pe', 'Bo', 'Ba'])
+})
+
 console.log(n + ' runner tests passed')
