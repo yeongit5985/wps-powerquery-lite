@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- New `install\update-windows.bat`: with a `git clone` of this project, one double-click gets the latest version, closes WPS (asks first) and installs it.
+
 ## 1.3.1
 - Query editor: the **Applied steps** list can be hidden ("« Hide", open again with "»"), and the **step settings** above the preview can be hidden ("▲ Hide step settings"), so the preview gets more room. The editor remembers your choice. Adding a new step shows the settings again.
 

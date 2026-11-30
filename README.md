@@ -56,6 +56,22 @@ You need **WPS Office for Windows or Linux** (a version that supports JS add-ins
 
 To remove it: `install\uninstall-windows.bat`.
 
+**Easy updates with Git (recommended)**
+
+One time only:
+1. Install **Git for Windows**: https://git-scm.com/download/win (click Next on every screen).
+2. Open **Command Prompt** and run:
+   ```
+   cd %USERPROFILE%\Documents
+   git clone https://github.com/yeongit5985/wps-powerquery-lite.git
+   ```
+   The first time, a GitHub sign-in window opens. Sign in.
+
+Every update after that: **save your work**, then double-click
+`Documents\wps-powerquery-lite\install\update-windows.bat`.
+It downloads the latest version, closes WPS (it asks first) and installs it.
+Then open WPS → **Tools → WPS Add-ins → PowerQueryLite → Enable → OK**, and restart WPS.
+
 **Linux**
 ```bash
 ./install/install-linux.sh
