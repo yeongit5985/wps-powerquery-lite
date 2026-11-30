@@ -134,6 +134,24 @@ const init = mock + `
     await page.screenshot({ path: path.join(shots, 'editor-menu-1.3.png') })
     await page.mouse.click(1150, 740) // click outside closes the menu
 
+    // 5e. collapse the steps list and the step settings
+    const pvBefore = await page.$eval('#pvBody', e => e.getBoundingClientRect())
+    await page.click('#btnSide')
+    await page.click('#btnForm')
+    const pvAfter = await page.$eval('#pvBody', e => e.getBoundingClientRect())
+    console.log('preview size before:', Math.round(pvBefore.width) + 'x' + Math.round(pvBefore.height), 'after collapse:', Math.round(pvAfter.width) + 'x' + Math.round(pvAfter.height), '| button:', await page.textContent('#btnForm'))
+    if (!(pvAfter.width > pvBefore.width + 150 && pvAfter.height > pvBefore.height + 100)) errors.push('collapse did not make the preview bigger')
+    await page.screenshot({ path: path.join(shots, 'editor-collapsed.png') })
+    await page.reload()
+    await page.waitForSelector('#steps li', { state: 'attached' })
+    const kept = await page.evaluate(() => document.querySelector('.app').className)
+    console.log('after reload:', kept)
+    if (kept.indexOf('side-collapsed') < 0 || kept.indexOf('form-collapsed') < 0) errors.push('collapse state not remembered')
+    await page.click('#btnSideOpen')
+    await page.click('#btnAdd'); await page.click('#addMenu button[data-type="index"]'); await page.waitForTimeout(50)
+    if (await page.evaluate(() => document.querySelector('.app').classList.contains('form-collapsed'))) errors.push('adding a step did not show the settings')
+    await page.screenshot({ path: path.join(shots, 'editor-expanded.png') })
+
     // 6. panel with the saved query
     const p2 = await browser.newPage({ viewport: { width: 340, height: 600 } })
     p2.on('pageerror', e => errors.push('panel: ' + e.message))
