@@ -110,7 +110,7 @@ WPS opens with the add-in loaded. Press **F12** in the panel or editor to open t
    Also choose the output sheet and the top-left cell. The sheet is created if it does not exist. The choice is saved with the query and used by **Refresh** and **Refresh all**. Click the blue "Load to" text at the top to change it later.
    - **Save** keeps the query without loading it.
    - **— Minimise** closes the window but keeps your unsaved work. Click **Continue editing** in the Queries panel to come back (or **Discard**).
-6. Click **Power Query Lite → Queries** to open the side panel. There you can **Refresh**, **Edit**, **Go to** or **Delete** each query, or **Refresh all**.
+6. Click **Power Query Lite → Queries** to open the side panel. There you can **Refresh**, **Load…** (change Table / PivotTable / Plain range / Connection only without opening the editor), **Edit**, **Go to** or **Delete** each query, or **Refresh all**.
 
 ## Custom column formulas
 

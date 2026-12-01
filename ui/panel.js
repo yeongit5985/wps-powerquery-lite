@@ -75,6 +75,61 @@
         box.appendChild(acts)
     }
 
+    // "Load…" on a card: the same choices as the editor's Load window, shown inside the card.
+    function toggleLoad(card, q, wbName, btn) {
+        const open = card.querySelector('.ldbox')
+        if (open) { open.parentNode.removeChild(open); btn.classList.remove('on'); return }
+        btn.classList.add('on')
+        const box = el('div', 'ldbox')
+        const mode = R.loadMode(q)
+        const group = 'ld_' + Math.random().toString(36).slice(2)
+        const where = el('div', 'ldwhere')
+        const go = el('button', 'primary', 'Load')
+        const mark = () => {
+            const k = (box.querySelector('input:checked') || {}).value || 'table'
+            Array.prototype.forEach.call(box.querySelectorAll('.kind'), l => l.classList.toggle('on', l.getAttribute('data-kind') === k))
+            where.classList.toggle('off', k === 'none')
+            go.textContent = k === 'none' ? 'Save (connection only)' : 'Load'
+        }
+        Object.keys(R.LOAD_KINDS).forEach(k => {
+            const lab = el('label', 'kind')
+            lab.setAttribute('data-kind', k)
+            lab.title = R.LOAD_HELP[k]
+            const r = el('input')
+            r.type = 'radio'; r.name = group; r.value = k; r.checked = k === mode
+            r.addEventListener('change', mark)
+            lab.appendChild(r)
+            lab.appendChild(el('span', '', R.LOAD_KINDS[k]))
+            box.appendChild(lab)
+        })
+        const sheet = el('input'); sheet.type = 'text'; sheet.className = 'w-sheet'
+        sheet.value = (q.output && q.output.sheet && q.output.sheet !== q.name) ? q.output.sheet : ''
+        sheet.placeholder = q.name
+        const cell = el('input'); cell.type = 'text'; cell.className = 'w-cell'
+        cell.value = (q.output && q.output.cell) || 'A1'
+        where.appendChild(el('span', 'muted small', 'Sheet'))
+        where.appendChild(sheet)
+        where.appendChild(el('span', 'muted small', 'cell'))
+        where.appendChild(cell)
+        box.appendChild(where)
+        const acts = el('div', 'row acts')
+        const cancel = el('button', '', 'Cancel')
+        cancel.onclick = () => toggleLoad(card, q, wbName, btn)
+        go.onclick = () => {
+            const k = (box.querySelector('input:checked') || {}).value || 'table'
+            run('Loading ' + q.name, () => {
+                const done = R.setLoad(wbName, q.name, k, sheet.value, cell.value)
+                if (k === 'none') return 'Saved "' + q.name + '" as connection only (' + done.rowCount + ' rows)'
+                try { if (done.lastOutput) IO.activateSheet(IO.workbook(wbName), done.lastOutput.sheet) } catch (e) { /* ignore */ }
+                return 'Loaded "' + q.name + '" as ' + R.LOAD_KINDS[k] + ': ' + done.rowCount + ' rows to ' + done.lastOutput.sheet + '!' + done.lastOutput.address
+            })
+        }
+        acts.appendChild(go); acts.appendChild(cancel)
+        box.appendChild(acts)
+        card.appendChild(box)
+        mark()
+    }
+
     function render() {
         const list = document.getElementById('list')
         const wbEl = document.getElementById('wbName')
@@ -108,6 +163,8 @@
                 const r = R.refresh(wbName, q.name)
                 return 'Refreshed "' + q.name + '" (' + r.rowCount + ' rows)'
             }), 'primary')
+            const ldBtn = b('Load…', () => toggleLoad(card, q, wbName, ldBtn))
+            ldBtn.title = 'Choose how to load the result: Table, PivotTable, Plain range or Connection only'
             b('Edit', () => pqOpenEditor(q.name, null, wbName))
             if (q.lastOutput) b('Go to', () => IO.activateSheet(IO.workbook(wbName), q.lastOutput.sheet))
             b('Delete', () => {

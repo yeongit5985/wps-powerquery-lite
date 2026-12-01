@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <title>Queries</title>
-    <link rel="stylesheet" href="style.css?v=1.4.1">
+    <link rel="stylesheet" href="style.css?v=1.4.2">
     <style>
         body { padding: 10px; }
         h1 { font-size: 15px; margin: 0 0 2px; }
@@ -21,6 +21,15 @@
         .draft .dt { font-weight: 600; }
         .draft .acts { margin-top: 6px; }
         .hidden { display: none; }
+        .acts button.on { background: var(--blue-soft); border-color: var(--blue); }
+        .ldbox { margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+        .ldbox .kind { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+        .ldbox .kind:hover { border-color: var(--blue); }
+        .ldbox .kind.on { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+        .ldwhere { display: flex; align-items: center; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
+        .ldwhere.off { opacity: .4; pointer-events: none; }
+        .ldwhere .w-sheet { width: 130px; }
+        .ldwhere .w-cell { width: 48px; }
         .empty { text-align: center; padding: 24px 8px; color: var(--muted); }
         .tips { margin-top: 14px; font-size: 12px; color: var(--muted); }
         .tips li { margin-bottom: 4px; }
@@ -43,10 +52,10 @@
         <li>Custom columns at the end of a query are written as real formulas.</li>
     </ul>
 
-    <script src="../js/util.js?v=1.4.1"></script>
-    <script src="../js/engine.js?v=1.4.1"></script>
-    <script src="../js/wpsio.js?v=1.4.1"></script>
-    <script src="../js/runner.js?v=1.4.1"></script>
-    <script src="panel.js?v=1.4.1"></script>
+    <script src="../js/util.js?v=1.4.2"></script>
+    <script src="../js/engine.js?v=1.4.2"></script>
+    <script src="../js/wpsio.js?v=1.4.2"></script>
+    <script src="../js/runner.js?v=1.4.2"></script>
+    <script src="panel.js?v=1.4.2"></script>
 </body>
 </html>

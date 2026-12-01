@@ -891,12 +891,7 @@
 
     // ---------- header (name) and the Load window ----------
 
-    const LOAD_HELP = {
-        table: 'A WPS table with filter buttons and banded rows. Best for most results.',
-        pivot: 'A PivotTable that reads the result (kept on a hidden sheet). Drag fields in the PivotTable panel; your layout stays after Refresh.',
-        range: 'Plain cells with a coloured header row, no table.',
-        none: 'Not written to a sheet. Other queries can still use it as a source.'
-    }
+    const LOAD_HELP = R.LOAD_HELP
 
     function outputLabel(q) {
         const mode = R.loadMode(q)

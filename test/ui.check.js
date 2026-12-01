@@ -263,6 +263,17 @@ const init = mock + `
     await p2.click('.card button:has-text("Refresh")')
     await p2.waitForSelector('.msg.ok')
     console.log('panel:', await p2.textContent('.msg.ok'), '|', await p2.textContent('.card .meta'))
+    // "Load…" on the card: load as a Table without opening the editor
+    await p2.click('.card button:has-text("Load…")')
+    await p2.click('.ldbox .kind[data-kind="table"]')
+    await p2.fill('.ldbox .w-sheet', 'PanelOut')
+    await p2.screenshot({ path: path.join(shots, 'panel-load.png') })
+    await p2.click('.ldbox button.primary')
+    await p2.waitForFunction(() => { const m = document.querySelector('.msg.ok'); return m && m.textContent.indexOf('Loaded') === 0 }, null, { timeout: 4000 })
+    const pl = await p2.evaluate(() => ({ msg: document.querySelector('.msg.ok').textContent, tables: Application.ActiveWorkbook.Worksheets.Item('PanelOut').ListObjects.Count, badge: document.querySelector('.card .badge').textContent }))
+    console.log('panel load:', JSON.stringify(pl))
+    if (pl.tables !== 1 || pl.badge !== 'Table') errors.push('panel Load… did not load as a table')
+
     // a minimised editor shows a "Continue editing" banner
     await p2.evaluate(() => {
         Application.PluginStorage.setItem('pq_draft', JSON.stringify({ workbook: 'Demo.xlsx', originalName: '', query: { name: 'Draft_Query', steps: [] }, sel: 0, dirty: true }))
