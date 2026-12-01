@@ -47,6 +47,34 @@
         }, 20)
     }
 
+    // A minimised editor leaves its unsaved work in "pq_draft".
+    function readDraft() {
+        try { return JSON.parse(app().PluginStorage.getItem('pq_draft') || 'null') } catch (e) { return null }
+    }
+
+    function renderDraft(wbName) {
+        const box = document.getElementById('draft')
+        box.innerHTML = ''
+        const d = readDraft()
+        if (!d || !d.query || !wbName || d.workbook !== wbName) { box.className = 'hidden'; return }
+        box.className = 'draft'
+        box.appendChild(el('div', 'dt', 'Query editor is minimised'))
+        box.appendChild(el('div', 'small', '"' + (d.query.name || 'New query') + '"' + (d.dirty ? ' has unsaved changes.' : '')))
+        const acts = el('div', 'row acts')
+        const go = el('button', 'primary', 'Continue editing')
+        go.id = 'btnResume'
+        go.onclick = () => pqOpenEditor(d.originalName || '', null, wbName, true)
+        const no = el('button', '', 'Discard')
+        no.id = 'btnDiscard'
+        no.onclick = () => {
+            if (d.dirty && !confirm('Discard the unsaved changes to "' + (d.query.name || 'New query') + '"?')) return
+            try { app().PluginStorage.setItem('pq_draft', '') } catch (e) { /* ignore */ }
+            renderDraft(wbName)
+        }
+        acts.appendChild(go); acts.appendChild(no)
+        box.appendChild(acts)
+    }
+
     function render() {
         const list = document.getElementById('list')
         const wbEl = document.getElementById('wbName')
@@ -54,6 +82,7 @@
         let wbName = ''
         try { wbName = pqActiveWorkbookName() } catch (e) { wbName = '' }
         lastWb = wbName
+        renderDraft(wbName)
         if (!wbName) { wbEl.textContent = 'No workbook open'; return }
         wbEl.textContent = 'Workbook: ' + wbName
         let queries = []
@@ -65,9 +94,10 @@
         queries.forEach(q => {
             const card = el('div', 'card' + (q.lastError ? ' bad' : ''))
             const name = el('div', 'name', q.name)
-            if (q.loadToSheet === false) name.appendChild(el('span', 'badge', 'connection only'))
+            const mode = R.loadMode(q)
+            name.appendChild(el('span', 'badge k-' + mode, R.LOAD_KINDS[mode]))
             card.appendChild(name)
-            const where = q.loadToSheet === false ? 'Not loaded to a sheet' :
+            const where = mode === 'none' ? 'Not loaded to a sheet' :
                 (q.lastOutput ? q.lastOutput.sheet + '!' + q.lastOutput.address : 'Output: ' + R.outputSheetName(q) + ' (not loaded yet)')
             const rows = q.rowCount !== undefined ? ' · ' + q.rowCount + ' rows' : ''
             card.appendChild(el('div', 'meta', where + rows + ' · ' + (q.steps || []).length + ' step(s) · ' + timeText(q.lastRefresh)))

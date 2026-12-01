@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0
+- New **Load…** button with a **Load to** window: load the result as a **Table** (WPS table with filter buttons, the default for new queries), a **PivotTable**, a **Plain range** (as before) or **Connection only**. The choice is saved with the query and used by Refresh and Refresh all.
+  - PivotTable: the data is kept on a very hidden sheet and the PivotTable reads it, so your field layout stays after Refresh.
+  - Changing the load type, sheet or cell cleans up the old table / PivotTable.
+- New **— Minimise** button: closes the editor but keeps your unsaved work. The Queries panel shows **Continue editing** / **Discard**.
+- New **drag line** between the step settings and the preview: drag it to change their sizes (remembered); double-click to reset.
+- Queries panel: each query shows how it is loaded (Table, PivotTable, Plain range, Connection only).
+
 ## 1.3.2
 - "+ Add step" menu: the groups (Combine tables, Table shape, Rows, Columns, Change values) open and close with a click, and start closed, so the menu is short. The editor remembers which groups you opened.
 - New search box at the top of the menu: type part of a name (e.g. "split", "sum", "date") to see matching steps from all groups; Enter adds the first one, Esc closes the menu.

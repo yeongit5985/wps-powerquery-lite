@@ -886,28 +886,91 @@
         renderPreview()
     }
 
-    // ---------- header (name, output) ----------
+    // ---------- header (name) and the Load window ----------
+
+    const LOAD_HELP = {
+        table: 'A WPS table with filter buttons and banded rows. Best for most results.',
+        pivot: 'A PivotTable that reads the result (kept on a hidden sheet). Drag fields in the PivotTable panel; your layout stays after Refresh.',
+        range: 'Plain cells with a coloured header row, no table.',
+        none: 'Not written to a sheet. Other queries can still use it as a source.'
+    }
+
+    function outputLabel(q) {
+        const mode = R.loadMode(q)
+        if (mode === 'none') return R.LOAD_KINDS.none
+        const sheet = (q.output && q.output.sheet) || q.name || '?'
+        return R.LOAD_KINDS[mode] + ' → ' + sheet + '!' + ((q.output && q.output.cell) || 'A1')
+    }
+
+    function updateLoadSummary() {
+        const b = document.getElementById('btnLoadTo')
+        b.textContent = outputLabel(S.query) + '  ✎'
+    }
 
     function readHeader() {
-        const q = S.query
-        q.name = document.getElementById('qName').value.trim()
-        q.loadToSheet = !document.getElementById('loadNone').checked
-        q.output = q.output || {}
-        q.output.sheet = document.getElementById('outSheet').value.trim() || q.name
-        q.output.cell = (document.getElementById('outCell').value.trim() || 'A1').toUpperCase()
+        S.query.name = document.getElementById('qName').value.trim()
+        S.query.output = S.query.output || { sheet: '', cell: 'A1' }
     }
+
+    // fill the Load window from the query
+    function syncDialog() {
+        const q = S.query
+        const mode = R.loadMode(q)
+        const sh = document.getElementById('outSheet'), cell = document.getElementById('outCell')
+        sh.value = (q.output && q.output.sheet && q.output.sheet !== q.name) ? q.output.sheet : ''
+        sh.placeholder = document.getElementById('qName').value.trim() || 'Sheet name'
+        cell.value = (q.output && q.output.cell) || 'A1'
+        const box = document.getElementById('ldKinds')
+        box.innerHTML = ''
+        Object.keys(R.LOAD_KINDS).forEach(k => {
+            const r = h('input', { type: 'radio', name: 'ldKind', value: k, checked: k === mode })
+            const lab = h('label', { class: 'kind' + (k === mode ? ' on' : ''), 'data-kind': k }, r,
+                h('span', null, h('b', { text: R.LOAD_KINDS[k] }), h('span', { class: 'd', text: LOAD_HELP[k] })))
+            r.addEventListener('change', markKind)
+            box.appendChild(lab)
+        })
+        markKind()
+    }
+
+    function chosenKind() {
+        const r = document.querySelector('#ldKinds input:checked')
+        return r ? r.value : 'table'
+    }
+
+    function markKind() {
+        const k = chosenKind()
+        Array.prototype.forEach.call(document.querySelectorAll('#ldKinds .kind'), l => l.classList.toggle('on', l.getAttribute('data-kind') === k))
+        document.getElementById('ldWhere').classList.toggle('off', k === 'none')
+        document.getElementById('ldGo').textContent = k === 'none' ? 'Save (connection only)' : 'Load'
+    }
+
+    // take the choices from the Load window into the query
+    function readDialog() {
+        const q = S.query
+        const k = chosenKind()
+        q.loadAs = k
+        q.loadToSheet = k !== 'none'
+        q.output = q.output || {}
+        q.output.sheet = document.getElementById('outSheet').value.trim()
+        q.output.cell = (document.getElementById('outCell').value.trim() || 'A1').toUpperCase()
+        S.dirty = true
+        updateLoadSummary()
+    }
+
+    function openLoadDialog() {
+        syncDialog()
+        document.getElementById('loadDlg').classList.remove('hidden')
+        try { document.getElementById('ldGo').focus() } catch (e) { /* ignore */ }
+    }
+
+    function closeLoadDialog() { document.getElementById('loadDlg').classList.add('hidden') }
 
     function bindHeader() {
         const q = S.query
-        const nm = document.getElementById('qName'), sh = document.getElementById('outSheet'), cell = document.getElementById('outCell')
+        const nm = document.getElementById('qName')
         nm.value = q.name
-        sh.value = (q.output && q.output.sheet && q.output.sheet !== q.name) ? q.output.sheet : ''
-        sh.placeholder = q.name || 'Sheet name'
-        cell.value = (q.output && q.output.cell) || 'A1'
-        document.getElementById(q.loadToSheet === false ? 'loadNone' : 'loadSheet').checked = true
-        nm.addEventListener('input', () => { sh.placeholder = nm.value || 'Sheet name'; S.dirty = true })
-        ;[sh, cell].forEach(x => x.addEventListener('input', () => { S.dirty = true }))
-        ;['loadNone', 'loadSheet'].forEach(id => document.getElementById(id).addEventListener('change', () => { S.dirty = true }))
+        nm.addEventListener('input', () => { S.dirty = true; S.query.name = nm.value.trim(); updateLoadSummary() })
+        updateLoadSummary()
     }
 
     function save() {
@@ -927,24 +990,43 @@
         try { window.close() } catch (e) { /* ignore */ }
     }
 
+    function doLoad() {
+        status('Loading…', 'busy')
+        setTimeout(() => {
+            try {
+                const q = save()
+                const done = R.refresh(S.wbName, q.name)
+                R.notifyChanged()
+                if (done.lastOutput) IO.activateSheet(wb(), done.lastOutput.sheet)
+                const mode = R.loadMode(done)
+                status(mode === 'none' ? 'Saved "' + q.name + '" as connection only (' + done.rowCount + ' rows).' :
+                    'Loaded "' + q.name + '" as ' + R.LOAD_KINDS[mode] + ': ' + done.rowCount + ' rows to ' + done.lastOutput.sheet + '!' + done.lastOutput.address, 'ok')
+                window.__pqLoaded = true
+                setTimeout(closeWindow, 600)
+            } catch (e) { status(e.message, 'error') }
+        }, 20)
+    }
+
+    // "Minimise": keep the unsaved query and close the window. The Queries panel offers "Continue editing".
+    function minimise() {
+        readHeader()
+        const draft = { workbook: S.wbName, originalName: S.originalName, query: S.query, sel: S.sel, dirty: S.dirty, at: new Date().toISOString() }
+        try { app().PluginStorage.setItem('pq_draft', JSON.stringify(draft)) } catch (e) { status('Could not keep your changes: ' + e.message, 'error'); return }
+        R.notifyChanged()
+        window.__pqMinimised = true
+        closeWindow()
+    }
+
     function bindButtons() {
         document.getElementById('btnSave').onclick = () => {
-            try { const q = save(); status('Saved "' + q.name + '". Click Save & Load to write the result to the sheet.', 'ok') } catch (e) { status(e.message, 'error') }
+            try { const q = save(); status('Saved "' + q.name + '". Click Load… to write the result to the workbook.', 'ok') } catch (e) { status(e.message, 'error') }
         }
-        document.getElementById('btnLoad').onclick = () => {
-            status('Loading…', 'busy')
-            setTimeout(() => {
-                try {
-                    const q = save()
-                    const done = R.refresh(S.wbName, q.name)
-                    R.notifyChanged()
-                    if (done.lastOutput) IO.activateSheet(wb(), done.lastOutput.sheet)
-                    status('Loaded "' + q.name + '": ' + done.rowCount + ' rows' + (done.lastOutput ? ' to ' + done.lastOutput.sheet + '!' + done.lastOutput.address : ''), 'ok')
-                    window.__pqLoaded = true
-                    setTimeout(closeWindow, 600)
-                } catch (e) { status(e.message, 'error') }
-            }, 20)
-        }
+        document.getElementById('btnLoad').onclick = openLoadDialog
+        document.getElementById('btnLoadTo').onclick = openLoadDialog
+        document.getElementById('ldCancel').onclick = closeLoadDialog
+        document.getElementById('ldGo').onclick = () => { readDialog(); closeLoadDialog(); doLoad() }
+        document.getElementById('loadDlg').addEventListener('keydown', ev => { if (ev.key === 'Escape') closeLoadDialog() })
+        document.getElementById('btnMin').onclick = minimise
         document.getElementById('btnCancel').onclick = () => {
             if (S.dirty && !confirm('Close without saving your changes?')) return
             closeWindow()
@@ -972,7 +1054,54 @@
         pref('formCollapsed', collapsed)
     }
 
+    // Drag line between the step settings and the preview. The height is remembered.
+    const FORM_MIN = 60, PREVIEW_MIN = 90
+    function setFormHeight(h) {
+        const form = document.getElementById('form')
+        if (!h) { form.classList.remove('sized'); form.style.height = ''; return }
+        const work = document.querySelector('.work')
+        const max = Math.max(FORM_MIN, work.clientHeight - PREVIEW_MIN - 7)
+        h = Math.round(Math.min(Math.max(h, FORM_MIN), max))
+        form.classList.add('sized')
+        form.style.height = h + 'px'
+        return h
+    }
+
+    function bindSplitter() {
+        const sp = document.getElementById('splitter'), form = document.getElementById('form'), appEl = document.querySelector('.app')
+        let startY = 0, startH = 0, dragging = false
+        const move = ev => {
+            if (!dragging) return
+            setFormHeight(startH + (ev.clientY - startY))
+            ev.preventDefault()
+        }
+        const up = () => {
+            if (!dragging) return
+            dragging = false
+            sp.classList.remove('drag'); appEl.classList.remove('dragging')
+            document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up)
+            try { window.localStorage.setItem('pq_formHeight', String(form.offsetHeight)) } catch (e) { /* ignore */ }
+        }
+        sp.addEventListener('mousedown', ev => {
+            if (ev.button !== 0) return
+            dragging = true
+            startY = ev.clientY; startH = form.offsetHeight
+            sp.classList.add('drag'); appEl.classList.add('dragging')
+            document.addEventListener('mousemove', move); document.addEventListener('mouseup', up)
+            ev.preventDefault()
+        })
+        sp.addEventListener('dblclick', () => {
+            setFormHeight(0)
+            try { window.localStorage.removeItem('pq_formHeight') } catch (e) { /* ignore */ }
+        })
+        let saved = 0
+        try { saved = parseInt(window.localStorage.getItem('pq_formHeight') || '0', 10) || 0 } catch (e) { saved = 0 }
+        if (saved) setFormHeight(saved)
+        window.addEventListener('resize', () => { if (form.classList.contains('sized')) setFormHeight(form.offsetHeight) })
+    }
+
     function bindPanes() {
+        bindSplitter()
         document.getElementById('btnSide').onclick = () => setSide(true)
         document.getElementById('btnSideOpen').onclick = () => setSide(false)
         document.getElementById('btnForm').onclick = () => setForm(!document.querySelector('.app').classList.contains('form-collapsed'))
@@ -995,18 +1124,32 @@
         try {
             S.wbName = edit.workbook || pqActiveWorkbookName()
             const all = R.listQueries(S.wbName)
-            const found = edit.query ? R.findQuery(all, edit.query) : null
-            if (found) {
+            let draft = null
+            if (edit.resume) {
+                try { draft = JSON.parse(app().PluginStorage.getItem('pq_draft') || 'null') } catch (e) { draft = null }
+                if (draft && draft.workbook !== S.wbName) draft = null
+            }
+            const found = draft ? (draft.originalName ? R.findQuery(all, draft.originalName) : null) : (edit.query ? R.findQuery(all, edit.query) : null)
+            if (draft) {
+                // back from "Minimise": everything as it was
+                S.query = draft.query
+                S.originalName = draft.originalName || ''
+                S.sel = draft.sel || 0
+                S.dirty = !!draft.dirty
+                try { app().PluginStorage.setItem('pq_draft', '') } catch (e) { /* ignore */ }
+                R.notifyChanged()
+            } else if (found) {
                 S.query = JSON.parse(JSON.stringify(found))
                 S.originalName = found.name
             } else {
                 S.queries = all
                 const src = edit.source || { type: 'range', sheet: IO.listSheets(wb())[0] || '', address: '' }
                 const base = src.type === 'range' && src.sheet ? E.sourceShortName(src) + '_Query' : 'Query'
-                S.query = { name: uniqueQueryName(IO.cleanSheetName(base).replace(/\s+/g, '_')), source: src, steps: [], output: { sheet: '', cell: 'A1' }, loadToSheet: true }
+                S.query = { name: uniqueQueryName(IO.cleanSheetName(base).replace(/\s+/g, '_')), source: src, steps: [], output: { sheet: '', cell: 'A1' }, loadToSheet: true, loadAs: 'table' }
             }
             S.query.steps = S.query.steps || []
             S.queries = all.filter(q => !found || q.name !== found.name)
+            if (S.sel > S.query.steps.length) S.sel = 0
             document.title = (found ? 'Edit query: ' : 'New query: ') + S.query.name
         } catch (e) {
             status(e.message, 'error')

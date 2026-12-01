@@ -99,8 +99,17 @@ WPS opens with the add-in loaded. Press **F12** in the panel or editor to open t
    - Click **+ Add step** to add Append, Merge, Custom column, Pivot, Unpivot, and others.
    - The new step goes **after the selected step**.
    - The preview at the bottom shows the data after the selected step. New columns have a green header.
-4. Set the **query name** and the **output sheet** (and the top-left cell). The output sheet is created if it does not exist.
-5. Click **Save & Load**. The result is written to the output sheet.
+   - Drag the **line between the step settings and the preview** to make either bigger. Double-click the line to go back to the normal size.
+4. Set the **query name**.
+5. Click **Load…** and choose how to see the result:
+   - **Table**: a WPS table with filter buttons and banded rows (the default).
+   - **PivotTable**: a PivotTable that reads the result. Drag fields in the PivotTable panel; your layout stays after Refresh. The data behind it is kept on a very hidden sheet `_PQLite_D_...`.
+   - **Plain range**: plain cells with a coloured header row.
+   - **Connection only**: not written to a sheet. Other queries can still use it as a source.
+
+   Also choose the output sheet and the top-left cell. The sheet is created if it does not exist. The choice is saved with the query and used by **Refresh** and **Refresh all**. Click the blue "Load to" text at the top to change it later.
+   - **Save** keeps the query without loading it.
+   - **— Minimise** closes the window but keeps your unsaved work. Click **Continue editing** in the Queries panel to come back (or **Discard**).
 6. Click **Power Query Lite → Queries** to open the side panel. There you can **Refresh**, **Edit**, **Go to** or **Delete** each query, or **Refresh all**.
 
 ## Custom column formulas
@@ -169,6 +178,7 @@ Notes:
 
 - Queries are saved as JSON in a **very hidden sheet** called `_PQLite_Queries` in the workbook. Save the workbook as `.xlsx` or `.et` to keep them.
 - A second very hidden sheet `_PQLite_Temp` is used to calculate formulas. It is always emptied after use.
+- A query loaded as a PivotTable keeps its data on a very hidden sheet `_PQLite_D_<name>`. It is removed when you change the load type or delete the query.
 - When you refresh, only the old result area is cleared, so other cells on the output sheet are safe.
 
 ## Limits

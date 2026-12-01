@@ -1,5 +1,5 @@
 // Small helpers shared by every page of the add-in.
-var PQ_VERSION = '1.3.2'
+var PQ_VERSION = '1.4.0'
 var WPS_Enum = {
     msoCTPDockPositionLeft: 0,
     msoCTPDockPositionRight: 2,
@@ -26,14 +26,15 @@ function pqActiveWorkbookName() {
 }
 
 // Open the query editor. Called from the ribbon and from the panel.
-function pqOpenEditor(queryName, prefillSource, workbookName) {
+function pqOpenEditor(queryName, prefillSource, workbookName, resume) {
     const app = window.Application
     const wbName = workbookName || pqActiveWorkbookName()
     if (!wbName) { alert("Please open a workbook first."); return }
     app.PluginStorage.setItem("pq_edit", JSON.stringify({
         workbook: wbName,
         query: queryName || "",
-        source: prefillSource || null
+        source: prefillSource || null,
+        resume: !!resume
     }))
     const ratio = window.devicePixelRatio || 1
     app.ShowDialog(GetAddinRoot() + "/ui/editor.html?v=" + PQ_VERSION, queryName ? "Edit query: " + queryName : "New query",

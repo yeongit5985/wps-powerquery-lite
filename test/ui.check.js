@@ -11,7 +11,10 @@ const init = mock + `
   const app = PQMock.createApp(); const wb = PQMock.demoBook(app);
   window.Application = app;
   app.Selection = wb.Worksheets.Item('Sales').Range('A1:E6');
-  app.PluginStorage.setItem('pq_edit', (location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : '') || JSON.stringify({ workbook: 'Demo.xlsx', query: '', source: { type: 'range', sheet: 'Sales', address: 'A1:E6' } }));
+  const h = (location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : '') || JSON.stringify({ workbook: 'Demo.xlsx', query: '', source: { type: 'range', sheet: 'Sales', address: 'A1:E6' } });
+  const he = JSON.parse(h);
+  if (he.draft) { app.PluginStorage.setItem('pq_draft', JSON.stringify(he.draft)); delete he.draft }
+  app.PluginStorage.setItem('pq_edit', JSON.stringify(he));
   window.close = function(){ window.__closed = true };
 })();`
 
@@ -59,18 +62,41 @@ const init = mock + `
     const example = await page.textContent('#form .example')
     await page.screenshot({ path: path.join(shots, 'editor-custom.png') })
     // 3. save & load
+    // 2b. drag line between the step settings and the preview
+    const formH0 = await page.$eval('#form', e => e.offsetHeight)
+    const spPos = () => page.$eval('#splitter', e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })
+    const drag = async toY => { const p = await spPos(); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x, toY, { steps: 5 }); await page.mouse.up() }
+    const y0 = (await spPos()).y
+    await drag(y0 + 120)
+    const formH1 = await page.$eval('#form', e => e.offsetHeight)
+    await drag(40)
+    const formH2 = await page.$eval('#form', e => e.offsetHeight)
+    console.log('drag line: form height', formH0, '-> down 120:', formH1, '-> to top:', formH2, '| saved', await page.evaluate(() => localStorage.getItem('pq_formHeight')))
+    if (Math.abs(formH1 - formH0 - 120) > 3 || formH2 !== 60) errors.push('drag line did not resize the step settings')
+    await drag(y0 + 60)
+    if (await page.evaluate(() => String(window.getSelection()))) errors.push('dragging selected text')
+    await page.screenshot({ path: path.join(shots, 'editor-splitter.png') })
+    // 3. Load window: Table (the default for a new query)
     await page.fill('#qName', 'SalesReport')
     await page.click('#btnLoad')
+    await page.waitForSelector('#loadDlg:not(.hidden)')
+    const kinds = await page.$$eval('#ldKinds .kind', ks => ks.map(k => k.dataset.kind + (k.classList.contains('on') ? '*' : '')))
+    await page.screenshot({ path: path.join(shots, 'editor-load-dialog.png') })
+    console.log('load kinds:', kinds.join(','))
+    if (kinds.join(',') !== 'table*,pivot,range,none') errors.push('Load window kinds wrong: ' + kinds.join(','))
+    await page.click('#ldGo')
     await page.waitForFunction(() => window.__pqLoaded === true, null, { timeout: 5000 })
     const out = await page.evaluate(() => {
         const ws = Application.ActiveWorkbook.Worksheets.Item('SalesReport')
-        return { head: ws.Range('A1:I1').Value2, f: ws.Range('I2').Formula, v: ws.Range('I4').Value2, status: document.getElementById('status').textContent }
+        const t = ws.ListObjects.Count ? ws.ListObjects.Item(1) : null
+        return { head: ws.Range('A1:I1').Value2, f: ws.Range('I2').Formula, v: ws.Range('I4').Value2, table: t ? t.Name + ' ' + t.Range.Address(false, false) : 'none', status: document.getElementById('status').textContent }
     })
     console.log('custom example:', example)
     console.log('output:', JSON.stringify(out))
+    if (out.table.indexOf('PQ_SalesReport') !== 0) errors.push('result was not loaded as a table')
 
     // 4. pivot + unpivot in a second query, shown on screen
-    await page.waitForFunction(() => window.__closed === true, null, { timeout: 5000 }) // let Save & Load finish first
+    await page.waitForFunction(() => window.__closed === true, null, { timeout: 5000 }) // let Load finish first
     await openEditor({ type: 'name', name: 'rngBudget' })
     await page.waitForSelector('#steps li')
     await add('Unpivot columns')
@@ -95,6 +121,35 @@ const init = mock + `
     console.log('demote head:', (await page.$$eval('.grid thead th', ths => ths.map(t => t.textContent))).join(','))
     await add('Use first row as headers')
     console.log('promote head:', (await page.$$eval('.grid thead th', ths => ths.map(t => t.textContent))).join(','))
+
+    // 4c. Load as PivotTable
+    await page.fill('#qName', 'BudgetPivot')
+    await page.click('#btnLoadTo')
+    await page.click('#ldKinds .kind[data-kind="pivot"]')
+    await page.screenshot({ path: path.join(shots, 'editor-load-pivot.png') })
+    await page.click('#ldGo')
+    await page.waitForFunction(() => window.__pqLoaded === true || document.getElementById('status').className.indexOf('error') >= 0, null, { timeout: 5000 })
+    const pv = await page.evaluate(() => {
+        const ws = Application.ActiveWorkbook.Worksheets.Item('BudgetPivot')
+        return { pivots: ws.PivotTables().Count, a1: ws.Range('A1').Value2, status: document.getElementById('status').textContent }
+    })
+    console.log('pivot load:', JSON.stringify(pv), '| summary:', await page.textContent('#btnLoadTo'))
+    if (pv.pivots !== 1) errors.push('PivotTable not created')
+
+    // 4d. Minimise keeps the unsaved work; "Continue editing" brings it back
+    await openEditor({ type: 'range', sheet: 'Sales', address: '' })
+    await page.waitForSelector('#steps li')
+    await add('Keep rows')
+    await page.fill('#qName', 'Draft_Query')
+    await page.click('#btnMin')
+    await page.waitForFunction(() => window.__pqMinimised === true && window.__closed === true)
+    const draft = JSON.parse(await page.evaluate(() => Application.PluginStorage.getItem('pq_draft')))
+    await page.goto('about:blank')
+    await page.goto(editorUrl + '#' + encodeURIComponent(JSON.stringify({ workbook: 'Demo.xlsx', query: '', resume: true, draft: draft })))
+    await page.waitForSelector('#steps li')
+    const resumed = { name: await page.inputValue('#qName'), steps: await page.$$eval('#steps li .lbl', x => x.map(e => e.textContent)), draftLeft: await page.evaluate(() => Application.PluginStorage.getItem('pq_draft')) }
+    console.log('resumed:', JSON.stringify(resumed))
+    if (resumed.name !== 'Draft_Query' || resumed.steps.length !== 2 || resumed.draftLeft) errors.push('Minimise / Continue editing lost the work')
 
     // 5. append form renders
     await add('Append tables')
@@ -149,7 +204,8 @@ const init = mock + `
     await page.screenshot({ path: path.join(shots, 'editor-menu-1.3.png') })
     await page.mouse.click(1150, 740) // click outside closes the menu
 
-    // 5e. collapse the steps list and the step settings
+    // 5e. collapse the steps list and the step settings (double-click on the drag line resets its size first)
+    await page.dblclick('#splitter')
     const pvBefore = await page.$eval('#pvBody', e => e.getBoundingClientRect())
     await page.click('#btnSide')
     await page.click('#btnForm')
@@ -191,6 +247,7 @@ const init = mock + `
     // 6. panel with the saved query
     const p2 = await browser.newPage({ viewport: { width: 340, height: 600 } })
     p2.on('pageerror', e => errors.push('panel: ' + e.message))
+    p2.on('dialog', d => d.accept())
     await p2.addInitScript(init + `;(function(){ const R = null; window.__seed = true })();`)
     await p2.goto('file://' + path.join(root, 'ui', 'panel.html'))
     await p2.evaluate(() => {
@@ -201,7 +258,16 @@ const init = mock + `
     await p2.click('.card button:has-text("Refresh")')
     await p2.waitForSelector('.msg.ok')
     console.log('panel:', await p2.textContent('.msg.ok'), '|', await p2.textContent('.card .meta'))
+    // a minimised editor shows a "Continue editing" banner
+    await p2.evaluate(() => {
+        Application.PluginStorage.setItem('pq_draft', JSON.stringify({ workbook: 'Demo.xlsx', originalName: '', query: { name: 'Draft_Query', steps: [] }, sel: 0, dirty: true }))
+        PQ.runner.notifyChanged()
+    })
+    await p2.waitForSelector('#btnResume', { timeout: 4000 })
     await p2.screenshot({ path: path.join(shots, 'panel.png') })
+    console.log('panel banner:', await p2.textContent('#draft'), '| badge:', await p2.textContent('.card .badge'))
+    await p2.click('#btnDiscard')
+    if (await p2.evaluate(() => Application.PluginStorage.getItem('pq_draft'))) errors.push('Discard did not clear the draft')
 
     console.log(errors.length ? 'PAGE ERRORS:\n' + errors.join('\n') : 'no page errors')
     await browser.close()

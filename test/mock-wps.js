@@ -71,6 +71,7 @@
             }
         }
         this.ActiveSheet = null
+        this.PivotCaches = function () { return { Create(type, src) { if (type !== 1) throw new Error('fake: xlDatabase only'); return new PivotCache(src) } } }
     }
     Book.prototype.addSheet = function (name, data) {
         const ws = this.Worksheets.Add(null, this.sheets[this.sheets.length - 1])
@@ -93,9 +94,60 @@
         this.Cells = { Clear() { self.cells.clear() } }
         this.ListObjects = {
             get Count() { return self.tables.length },
-            Item(i) { return self.tables[i - 1] }
+            Item(i) { return self.tables[i - 1] },
+            Add(type, rng, link, hasHeaders) { // like Excel: a table over a range
+                const addr = rng.Address()
+                const lo = {
+                    Name: 'Table' + (++book.app.tableSeq), TableStyle: '', hasHeaders: hasHeaders, addr: addr,
+                    get Range() { return self.Range(addr) },
+                    Unlist() { self.tables.splice(self.tables.indexOf(lo), 1) },
+                    Delete() { self.Range(addr).Clear(); self.tables.splice(self.tables.indexOf(lo), 1) }
+                }
+                for (const t of self.tables) if (rangesOverlap(parseAddr(t.addr || 'A1'), parseAddr(addr))) throw new Error('A table cannot overlap another table')
+                self.tables.push(lo)
+                return lo
+            }
+        }
+        this.pivots = []
+        this.PivotTables = function () {
+            return { get Count() { return self.pivots.length }, Item(i) { return typeof i === 'number' ? self.pivots[i - 1] : self.pivots.find(p => p.Name === i) } }
         }
     }
+    function rangesOverlap(a, b) { return a.r1 <= b.r2 && b.r1 <= a.r2 && a.c1 <= b.c2 && b.c1 <= a.c2 }
+    Sheet.prototype.Delete = function () {
+        if (this.Visible === 2) throw new Error('cannot delete a very hidden sheet')
+        this.book.sheets.splice(this.book.sheets.indexOf(this), 1)
+    }
+
+    // PivotCache / PivotTable: enough to check what the add-in asks for.
+    // The fake PivotTable writes "PivotTable <name>" and the source size at its top-left cell.
+    function PivotCache(src) {
+        if (typeof src === 'string') throw new Error('fake: pass a Range')
+        this.src = src
+    }
+    PivotCache.prototype.CreatePivotTable = function (dest, name) {
+        const ws = dest.Worksheet
+        if (ws.pivots.some(p => p.Name === name)) throw new Error('PivotTable name already used')
+        const pt = new PivotTable(ws, dest.Address(), name, this)
+        ws.pivots.push(pt)
+        pt.RefreshTable()
+        return pt
+    }
+    function PivotTable(ws, addr, name, cache) { this.ws = ws; this.addr = addr; this.Name = name; this.cache = cache; this.refreshes = 0 }
+    PivotTable.prototype.ChangePivotCache = function (pc) { this.cache = pc }
+    PivotTable.prototype.RefreshTable = function () {
+        this.refreshes++
+        const src = this.cache.src
+        const rows = src.r2 - src.r1, cols = src.c2 - src.c1 + 1
+        this.ws.Range(this.addr).Value2 = "'PivotTable " + this.Name + ' ' + rows + 'x' + cols
+        return true
+    }
+    Object.defineProperty(PivotTable.prototype, 'TableRange2', {
+        get() {
+            const pt = this
+            return { Clear() { pt.ws.Range(pt.addr).Clear(); pt.ws.pivots.splice(pt.ws.pivots.indexOf(pt), 1) } }
+        }
+    })
     Object.defineProperty(Sheet.prototype, 'Parent', { get() { return this.book } })
     Sheet.prototype.Range = function (addr) { return new Rng(this, parseAddr(addr)) }
     Sheet.prototype.Activate = function () { this.book.ActiveSheet = this }
@@ -207,6 +259,8 @@
         const app = {
             books: [],
             ScreenUpdating: true,
+            DisplayAlerts: true,
+            tableSeq: 0,
             Enum: { xlSheetVeryHidden: 2, msoCTPDockPositionRight: 2 },
             PluginStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v } },
             Calculate() {},
