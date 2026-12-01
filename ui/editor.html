@@ -3,8 +3,8 @@
 <head>
     <meta charset="utf-8">
     <title>Query editor</title>
-    <link rel="stylesheet" href="style.css?v=1.3.2">
-    <link rel="stylesheet" href="editor.css?v=1.3.2">
+    <link rel="stylesheet" href="style.css?v=1.4.0">
+    <link rel="stylesheet" href="editor.css?v=1.4.0">
 </head>
 <body>
     <div class="app">
@@ -15,19 +15,14 @@
             </div>
             <div class="field">
                 <div class="ftitle">Load to</div>
-                <div class="row">
-                    <label class="opt"><input type="radio" name="loadTo" id="loadSheet" checked> Sheet</label>
-                    <input type="text" id="outSheet" class="w-sheet" spellcheck="false" title="Output sheet. It is created if it does not exist.">
-                    <span class="muted">cell</span>
-                    <input type="text" id="outCell" class="w-cell" value="A1" spellcheck="false">
-                    <label class="opt" title="Do not write to a sheet. Use this query as a source in other queries."><input type="radio" name="loadTo" id="loadNone"> Connection only</label>
-                </div>
+                <button id="btnLoadTo" class="link loadsum" title="Change how and where the result is loaded"></button>
             </div>
             <div class="grow"></div>
             <div class="row actions">
+                <button id="btnMin" title="Hide this window. Your changes are kept: click &quot;Continue editing&quot; in the Queries panel to come back.">— Minimise</button>
                 <button id="btnCancel">Close</button>
                 <button id="btnSave">Save</button>
-                <button id="btnLoad" class="primary">Save &amp; Load</button>
+                <button id="btnLoad" class="primary" title="Save the query and load the result (choose Table, PivotTable, Plain range or Connection only)">Load…</button>
             </div>
         </header>
 
@@ -49,6 +44,7 @@
 
             <section class="work">
                 <div id="form" class="form"></div>
+                <div id="splitter" class="splitter" title="Drag to change the size of the step settings and the preview. Double-click to reset."></div>
                 <div class="preview">
                     <div class="preview-head">
                         <span id="pvTitle">Preview</span>
@@ -63,10 +59,28 @@
         <footer id="status" class="status"></footer>
     </div>
 
-    <script src="../js/util.js?v=1.3.2"></script>
-    <script src="../js/engine.js?v=1.3.2"></script>
-    <script src="../js/wpsio.js?v=1.3.2"></script>
-    <script src="../js/runner.js?v=1.3.2"></script>
-    <script src="editor.js?v=1.3.2"></script>
+    <div id="loadDlg" class="overlay hidden">
+        <div class="dlg" role="dialog" aria-labelledby="ldTitle">
+            <h2 id="ldTitle">Load to</h2>
+            <p class="muted">How do you want to see the result in the workbook?</p>
+            <div id="ldKinds" class="kinds"></div>
+            <div class="frow" id="ldWhere">
+                <div class="k">Put it on sheet</div>
+                <input type="text" id="outSheet" class="w-sheet" spellcheck="false" title="Output sheet. It is created if it does not exist.">
+                <span class="muted">at cell</span>
+                <input type="text" id="outCell" class="w-cell" value="A1" spellcheck="false">
+            </div>
+            <div class="row dlg-actions">
+                <button id="ldCancel">Cancel</button>
+                <button id="ldGo" class="primary">Load</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="../js/util.js?v=1.4.0"></script>
+    <script src="../js/engine.js?v=1.4.0"></script>
+    <script src="../js/wpsio.js?v=1.4.0"></script>
+    <script src="../js/runner.js?v=1.4.0"></script>
+    <script src="editor.js?v=1.4.0"></script>
 </body>
 </html>

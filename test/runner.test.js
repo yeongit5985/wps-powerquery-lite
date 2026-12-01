@@ -43,7 +43,7 @@ t('save + refresh writes values and live formulas', () => {
     R.saveQuery(WB, JSON.parse(JSON.stringify(q1)))
     const done = R.refresh(WB, 'Report')
     assert.strictEqual(done.rowCount, 7)
-    assert.deepStrictEqual(done.lastOutput, { sheet: 'Report', address: 'B2:N9' })
+    assert.deepStrictEqual(done.lastOutput, { sheet: 'Report', address: 'B2:N9', kind: 'range' }) // old queries (no loadAs) stay plain ranges
     const ws = wb.Worksheets.Item('Report')
     const head = ws.Range('B2:N2').Value2[0]
     assert.deepStrictEqual(head, ['OrderID', 'Date', 'ProductID', 'Qty', 'Region', 'Rep', 'From', 'Name', 'Price', 'Code', 'Big', 'Total', 'Total2'])
@@ -238,6 +238,58 @@ t('split, merge columns, extract and text codes are written as text, not numbers
     assert.deepStrictEqual(o.Range('F2:F4').Value2.map(r => r[0]), ['007', '010', 123])
     assert.deepStrictEqual(o.Range('C2:C4').Value2.map(r => r[0]), [1.6, 12.7, 31.8])
     assert.deepStrictEqual(o.Range('G2:G4').Value2.map(r => r[0]), ['Pe', 'Bo', 'Ba'])
+})
+
+t('load as Table: a real table, refresh keeps one table, rename safe', () => {
+    R.saveQuery(WB, { name: 'Sales Table', source: { type: 'range', sheet: 'Sales' }, steps: [{ type: 'custom', name: 'Double', formula: '=[Qty]*2' }],
+        output: { sheet: 'SalesT', cell: 'B3' }, loadAs: 'table' })
+    let q = R.refresh(WB, 'Sales Table')
+    const ws = wb.Worksheets.Item('SalesT')
+    assert.strictEqual(q.lastOutput.kind, 'table')
+    assert.strictEqual(q.lastOutput.table, 'PQ_Sales_Table')
+    assert.strictEqual(ws.tables.length, 1)
+    assert.strictEqual(ws.tables[0].addr, 'B3:G8')
+    assert.strictEqual(ws.tables[0].TableStyle, 'TableStyleMedium2')
+    assert.strictEqual(ws.Range('G4').Formula, '=E4*2')
+    // refresh: still exactly one table, same name
+    q = R.refresh(WB, 'Sales Table')
+    assert.strictEqual(ws.tables.length, 1)
+    assert.strictEqual(ws.tables[0].Name, 'PQ_Sales_Table')
+    // switch to plain range: the table is removed
+    const list = R.listQueries(WB)
+    const sq = R.findQuery(list, 'Sales Table'); sq.loadAs = 'range'
+    R.saveQuery(WB, sq, 'Sales Table')
+    q = R.refresh(WB, 'Sales Table')
+    assert.strictEqual(ws.tables.length, 0)
+    assert.strictEqual(q.lastOutput.kind, 'range')
+    assert.strictEqual(ws.Range('B3').Value2, 'OrderID')
+})
+
+t('load as PivotTable: hidden data sheet, refresh keeps the same PivotTable, switching cleans up', () => {
+    R.saveQuery(WB, { name: 'SalesPivot', source: { type: 'range', sheet: 'Sales' }, steps: [], output: { sheet: 'PivotOut', cell: 'A3' }, loadAs: 'pivot' })
+    let q = R.refresh(WB, 'SalesPivot')
+    const out = wb.Worksheets.Item('PivotOut')
+    assert.strictEqual(q.lastOutput.kind, 'pivot')
+    assert.strictEqual(q.lastOutput.pivot, 'PQ_SalesPivot')
+    const ds = wb.Worksheets.Item(q.lastOutput.dataSheet)
+    assert.strictEqual(ds.Visible, 2)                              // very hidden
+    assert.ok(IO.isInternalSheet(ds.Name))                         // not shown in the source lists
+    assert.strictEqual(out.Range('A3').Value2, 'PivotTable PQ_SalesPivot 5x5')
+    // source grows: the same PivotTable now reads 6 rows
+    wb.Worksheets.Item('Sales').Range('A7:E7').Value2 = [[1006, 45296, 'P02', 9, 'East']]
+    q = R.refresh(WB, 'SalesPivot')
+    assert.strictEqual(out.pivots.length, 1)
+    assert.strictEqual(out.pivots[0].refreshes, 2)
+    assert.strictEqual(out.Range('A3').Value2, 'PivotTable PQ_SalesPivot 6x5')
+    // switch to Connection only: PivotTable and data sheet are removed
+    const sq = R.findQuery(R.listQueries(WB), 'SalesPivot'); sq.loadAs = 'none'; sq.loadToSheet = false
+    R.saveQuery(WB, sq, 'SalesPivot')
+    R.refresh(WB, 'SalesPivot')
+    assert.strictEqual(out.pivots.length, 0)
+    assert.throws(() => wb.Worksheets.Item(q.lastOutput.dataSheet), /no sheet/)
+    wb.Worksheets.Item('Sales').Range('A7:E7').Clear()
+    assert.strictEqual(R.loadMode({ loadToSheet: true }), 'range')
+    assert.strictEqual(R.loadMode({ loadAs: 'pivot' }), 'pivot')
 })
 
 console.log(n + ' runner tests passed')

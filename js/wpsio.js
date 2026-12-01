@@ -323,14 +323,17 @@
      *   live - custom-column steps that become real formulas
      * Returns { sheet, address } of what was written.
      */
-    function writeOutput(wb, table, live, output, lastOutput) {
+    function writeOutput(wb, table, live, output, lastOutput, opts) {
         live = live || []
+        opts = opts || {}
+        const asTable = opts.style === 'table'
         const sheetName = cleanSheetName(output && output.sheet)
         const start = parseCell(output && output.cell)
         return withScreenOff(() => {
             let ws = findSheet(wb, sheetName)
             if (!ws) ws = addSheet(wb, sheetName, false)
             if (lastOutput && lastOutput.address && String(lastOutput.sheet).toLowerCase() === String(ws.Name).toLowerCase()) {
+                if (lastOutput.table) unlistTable(ws, lastOutput.table)
                 try { ws.Range(lastOutput.address).Clear() } catch (e) { /* ignore */ }
             }
             const allCols = table.columns.concat(live.map(s => String(s.name).trim()))
@@ -363,14 +366,22 @@
                 fillFormula(ws, c1 + idx, r1 + 1, rEnd, make(r1 + 1), make)
             })
 
-            // header style
-            try {
-                const head = ws.Range(rangeAddr(c1, r1, cEnd, r1))
-                head.Font.Bold = true
-                head.Interior.Color = HEADER_COLOR
-            } catch (e) { /* ignore */ }
+            const address = rangeAddr(c1, r1, cEnd, Math.max(rEnd, asTable ? r1 + 1 : rEnd))
+            let tableName = null
+            if (asTable) {
+                // a real WPS table (ListObject): filter buttons, banded rows, style
+                tableName = makeTable(wb, ws, address, opts.tableName || 'PQ_Table')
+            } else {
+                try {
+                    const head = ws.Range(rangeAddr(c1, r1, cEnd, r1))
+                    head.Font.Bold = true
+                    head.Interior.Color = HEADER_COLOR
+                } catch (e) { /* ignore */ }
+            }
             try { ws.Range(E.colLetter(c1) + ':' + E.colLetter(cEnd)).Columns.AutoFit() } catch (e) { /* ignore */ }
-            return { sheet: String(ws.Name), address: rangeAddr(c1, r1, cEnd, rEnd) }
+            const res = { sheet: String(ws.Name), address: address, kind: asTable ? 'table' : 'range' }
+            if (tableName) res.table = tableName
+            return res
         })
     }
 
@@ -379,10 +390,141 @@
         if (ws) try { ws.Activate() } catch (e) { /* ignore */ }
     }
 
+    // ---------- tables (ListObjects) and PivotTables ----------
+
+    // Some WPS collections are methods in one version and properties in another.
+    function coll(obj, name) {
+        const v = obj[name]
+        return typeof v === 'function' ? v.call(obj) : v
+    }
+
+    function eachItem(c, fn) {
+        const n = count(c)
+        for (let i = 1; i <= n; i++) { let x = null; try { x = c.Item(i) } catch (e) { x = null } if (x && fn(x) === false) return }
+    }
+
+    function safeObjName(s, prefix) {
+        let n = String(s || '').replace(/[^A-Za-z0-9_\u00C0-\uFFFF]/g, '_')
+        return (prefix + n).slice(0, 200)
+    }
+
+    function allTableNames(wb) {
+        const out = []
+        eachItem(wb.Worksheets, ws => { try { eachItem(ws.ListObjects, lo => { out.push(String(lo.Name).toLowerCase()) }) } catch (e) { /* ignore */ } })
+        return out
+    }
+
+    function findListObject(ws, name) {
+        let found = null
+        try { eachItem(ws.ListObjects, lo => { if (String(lo.Name).toLowerCase() === String(name).toLowerCase()) { found = lo; return false } }) } catch (e) { /* ignore */ }
+        return found
+    }
+
+    // Turn an old output table back into plain cells, so it can be cleared and written again.
+    function unlistTable(ws, name) {
+        const lo = findListObject(ws, name)
+        if (lo) try { lo.Unlist() } catch (e) { try { lo.Delete() } catch (e2) { /* ignore */ } }
+    }
+
+    function makeTable(wb, ws, address, wanted) {
+        const used = allTableNames(wb)
+        let name = wanted, k = 2
+        while (used.indexOf(name.toLowerCase()) >= 0) name = wanted + '_' + (k++)
+        const lo = ws.ListObjects.Add(1 /* xlSrcRange */, ws.Range(address), undefined, 1 /* xlYes: has headers */)
+        try { lo.Name = name } catch (e) { name = String(lo.Name) }
+        try { lo.TableStyle = 'TableStyleMedium2' } catch (e) { /* ignore */ }
+        return String(lo.Name)
+    }
+
+    function findPivot(ws, name) {
+        if (!ws) return null
+        let found = null
+        try { eachItem(coll(ws, 'PivotTables'), pt => { if (String(pt.Name).toLowerCase() === String(name).toLowerCase()) { found = pt; return false } }) } catch (e) { /* ignore */ }
+        return found
+    }
+
+    function r1c1(sheetName, address) {
+        const m = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(address)
+        const ref = m ? 'R' + m[2] + 'C' + E.colNumber(m[1]) + ':R' + m[4] + 'C' + E.colNumber(m[3]) : address
+        return "'" + String(sheetName).replace(/'/g, "''") + "'!" + ref
+    }
+
+    function newPivotCache(wb, ds, address) {
+        const caches = coll(wb, 'PivotCaches')
+        try { return caches.Create(1 /* xlDatabase */, ds.Range(address)) } catch (e) {
+            return caches.Create(1, r1c1(ds.Name, address))
+        }
+    }
+
+    /*
+     * Load as a PivotTable: the result goes to a hidden data sheet, and a PivotTable on the
+     * output sheet reads it. On refresh the same PivotTable is pointed at the new data,
+     * so the fields you arranged stay as they are.
+     */
+    function writePivot(wb, table, live, output, lastOutput, opts) {
+        if (!table.rows.length) throw new Error('A PivotTable needs at least one row of data. The query result is empty.')
+        const prev = lastOutput && lastOutput.kind === 'pivot' ? lastOutput : null
+        const dataName = (prev && prev.dataSheet) || uniqueDataSheet(wb, opts.queryName)
+        let ds = findSheet(wb, dataName)
+        if (!ds) ds = addSheet(wb, dataName, true)
+        const d = writeOutput(wb, table, live, { sheet: dataName, cell: 'A1' },
+            prev && prev.dataAddress ? { sheet: dataName, address: prev.dataAddress } : null)
+        return withScreenOff(() => {
+            const sheetName = cleanSheetName(output && output.sheet)
+            const start = parseCell(output && output.cell)
+            let ws = findSheet(wb, sheetName)
+            if (!ws) ws = addSheet(wb, sheetName, false)
+            const cellAddr = E.colLetter(start.col) + start.row
+            let pt = prev ? findPivot(ws, prev.pivot) : null
+            let name
+            if (pt) {
+                let ok = false
+                try { pt.ChangePivotCache(newPivotCache(wb, ds, d.address)); ok = true } catch (e) { ok = false }
+                if (!ok) try { pt.SourceData = r1c1(dataName, d.address); ok = true } catch (e) { ok = false }
+                try { pt.RefreshTable() } catch (e) { /* ignore */ }
+                if (!ok) throw new Error('Could not update the PivotTable. Delete it and load again.')
+                name = String(pt.Name)
+            } else {
+                name = opts.pivotName || 'PQ_Pivot'
+                const pc = newPivotCache(wb, ds, d.address)
+                pt = pc.CreatePivotTable(ws.Range(cellAddr), name)
+                try { name = String(pt.Name) } catch (e) { /* ignore */ }
+            }
+            return { sheet: String(ws.Name), address: cellAddr, kind: 'pivot', pivot: name, dataSheet: dataName, dataAddress: d.address }
+        })
+    }
+
+    function uniqueDataSheet(wb, queryName) {
+        const base = ('_PQLite_D_' + String(queryName || 'Query').replace(/[\[\]:*?\/\\']/g, '_')).slice(0, 28)
+        let name = base, k = 2
+        while (findSheet(wb, name)) name = base.slice(0, 26) + '_' + (k++)
+        return name
+    }
+
+    function deleteSheet(wb, name) {
+        const ws = findSheet(wb, name)
+        if (!ws) return
+        const a = app()
+        let alerts
+        try { alerts = a.DisplayAlerts; a.DisplayAlerts = false } catch (e) { /* ignore */ }
+        try { ws.Visible = -1 } catch (e) { /* ignore */ }
+        try { ws.Delete() } catch (e) { /* ignore */ }
+        try { a.DisplayAlerts = alerts === undefined ? true : alerts } catch (e) { /* ignore */ }
+    }
+
+    // Remove what a query wrote last time (range, table or PivotTable + its data sheet).
     function clearOutput(wb, lastOutput) {
-        if (!lastOutput || !lastOutput.address) return
+        if (!lastOutput) return
         const ws = findSheet(wb, lastOutput.sheet)
-        if (ws) try { ws.Range(lastOutput.address).Clear() } catch (e) { /* ignore */ }
+        if (lastOutput.kind === 'pivot') {
+            const pt = findPivot(ws, lastOutput.pivot)
+            if (pt) try { pt.TableRange2.Clear() } catch (e) { /* ignore */ }
+            if (lastOutput.dataSheet) deleteSheet(wb, lastOutput.dataSheet)
+            return
+        }
+        if (!ws || !lastOutput.address) return
+        if (lastOutput.table) unlistTable(ws, lastOutput.table)
+        try { ws.Range(lastOutput.address).Clear() } catch (e) { /* ignore */ }
     }
 
     // ---------- saving queries inside the workbook ----------
@@ -432,7 +574,7 @@
 
     PQ.io = {
         STORE_SHEET, SCRATCH_SHEET, app, workbook, findSheet, listSheets, listTables, listNames,
-        selectionInfo, readSource, readValues, evalFormula, writeOutput, clearOutput, activateSheet,
+        selectionInfo, readSource, readValues, evalFormula, writeOutput, writePivot, clearOutput, activateSheet, safeObjName, findPivot, findListObject,
         loadQueries, saveQueries, cleanSheetName, parseCell, safeValue, isInternalSheet
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.io

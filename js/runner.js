@@ -8,7 +8,8 @@
  *   source: { type: 'range'|'table'|'name'|'query', sheet, address, name },
  *   steps: [ ...step objects, see engine.newStep() ],
  *   output: { sheet: 'SalesReport', cell: 'A1' },
- *   lastOutput: { sheet, address }, lastRefresh: ISO date, rowCount
+ *   loadAs: 'table' | 'pivot' | 'range' | 'none'  (old queries: loadToSheet false = 'none', else 'range'),
+ *   lastOutput: { sheet, address, kind, table?, pivot?, dataSheet?, dataAddress? }, lastRefresh: ISO date, rowCount
  * }
  */
 (function (root) {
@@ -113,10 +114,19 @@
 
     function outputSheetName(q) { return IO.cleanSheetName((q.output && q.output.sheet) || q.name) }
 
+    const LOAD_KINDS = { table: 'Table', pivot: 'PivotTable', range: 'Plain range', none: 'Connection only' }
+
+    // How a query is loaded. Old queries have no loadAs: they were plain ranges.
+    function loadMode(q) {
+        if (q.loadToSheet === false) return 'none'
+        return LOAD_KINDS[q.loadAs] ? q.loadAs : 'range'
+    }
+
     // Run one query and write it to its output sheet.
     function refreshQuery(wb, q, queries) {
         queries = queries || IO.loadQueries(wb)
-        if (q.loadToSheet === false) { // "connection only": just check that it runs
+        const mode = loadMode(q)
+        if (mode === 'none') { // "connection only": just check that it runs
             const ctxOnly = makeContext(wb, queries.filter(o => o !== q), [String(q.name).toLowerCase()])
             const t = runToTable(ctxOnly, q)
             IO.clearOutput(wb, q.lastOutput)
@@ -141,7 +151,18 @@
         const ctx = makeContext(wb, others, [String(q.name).toLowerCase()])
         const base = ctx.resolveSource(q.source)
         const res = E.runSteps(base, q.steps, ctx, { liveTail: true })
-        const written = IO.writeOutput(wb, res.table, res.live, { sheet: outName, cell: (q.output && q.output.cell) || 'A1' }, q.lastOutput)
+        const out = { sheet: outName, cell: (q.output && q.output.cell) || 'A1' }
+        let last = q.lastOutput || null
+        if (last) {
+            // a different kind of output, or a table / PivotTable that moved: remove the old one first
+            const lastKind = last.kind || 'range'
+            const moved = String(last.sheet).toLowerCase() !== outName.toLowerCase() ||
+                (lastKind === 'pivot' && String(last.address).toUpperCase() !== String(out.cell).toUpperCase())
+            if (lastKind !== mode || (lastKind !== 'range' && moved)) { IO.clearOutput(wb, last); last = null }
+        }
+        const written = mode === 'pivot' ?
+            IO.writePivot(wb, res.table, res.live, out, last, { queryName: q.name, pivotName: IO.safeObjName(q.name, 'PQ_') }) :
+            IO.writeOutput(wb, res.table, res.live, out, last, { style: mode, tableName: IO.safeObjName(q.name, 'PQ_') })
         q.output = { sheet: written.sheet, cell: (q.output && q.output.cell) || 'A1' }
         q.lastOutput = written
         q.lastRefresh = new Date().toISOString()
@@ -242,7 +263,7 @@
 
     PQ.runner = {
         findQuery, makeContext, specsOf, usesQuery, preview, refreshQuery, validateQuery,
-        listQueries, getQuery, saveQuery, deleteQuery, refresh, refreshAll, notifyChanged, outputSheetName
+        listQueries, getQuery, saveQuery, deleteQuery, refresh, refreshAll, notifyChanged, outputSheetName, loadMode, LOAD_KINDS
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.runner
 })(typeof window !== 'undefined' ? window : globalThis)
