@@ -47,11 +47,15 @@
     max-height: calc(100vh - 110px); overflow: auto;
     border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.12); padding: 4px 6px; z-index: 5;
 }
-.add-menu .mg {
+.add-menu .msearch { grid-column: 1 / -1; width: 100%; margin: 2px 0 4px; }
+.add-menu button.mg {
     grid-column: 1 / -1; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em;
-    padding: 6px 8px 2px; border-top: 1px solid var(--line);
+    padding: 7px 8px; border-top: 1px solid var(--line); border-radius: 0; display: flex; align-items: center; gap: 6px;
 }
-.add-menu .mg:first-child { border-top: none; padding-top: 2px; }
+.add-menu button.mg .arrow::before { content: '▸'; display: inline-block; width: 10px; color: var(--blue); }
+.add-menu button.mg.open .arrow::before { content: '▾'; }
+.add-menu button.mg .cnt { text-transform: none; }
+.add-menu .hidden { display: none !important; }
 .add-menu button { display: block; width: 100%; text-align: left; border: none; padding: 4px 8px; }
 .add-menu button:hover { background: var(--blue-soft); }
 .add-menu .d { display: block; color: var(--muted); font-size: 11px; }

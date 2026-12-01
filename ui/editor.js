@@ -770,15 +770,57 @@
         changed(true)
     }
 
+    // Add-step menu: groups open and close (remembered), plus a search box.
     function buildAddMenu() {
         const m = document.getElementById('addMenu')
         m.innerHTML = ''
-        MENU_GROUPS.forEach(g => {
-            m.appendChild(h('div', { class: 'mg', text: g[0] }))
-            g[1].forEach(t => m.appendChild(h('button', { onclick: () => addStep(t), 'data-type': t },
-                E.STEP_LABELS[t], h('span', { class: 'd', text: STEP_HELP[t] }))))
+        const search = h('input', { type: 'text', class: 'msearch', placeholder: 'Search steps… (e.g. split, sum, date)', spellcheck: 'false' })
+        m.appendChild(search)
+        const groups = []
+        MENU_GROUPS.forEach((g, gi) => {
+            const head = h('button', { class: 'mg', 'data-group': String(gi), title: 'Click to open or close' },
+                h('span', { class: 'arrow' }), g[0], h('span', { class: 'cnt', text: ' (' + g[1].length + ')' }))
+            const items = g[1].map(t => h('button', { class: 'mi', onclick: () => addStep(t), 'data-type': t },
+                E.STEP_LABELS[t], h('span', { class: 'd', text: STEP_HELP[t] })))
+            const grp = { head: head, items: items, types: g[1] }
+            head.onclick = ev => { ev.stopPropagation(); pref('menuOpen' + gi, !isOpen(gi)); show() }
+            m.appendChild(head)
+            items.forEach(b => m.appendChild(b))
+            groups.push(grp)
         })
-        document.getElementById('btnAdd').onclick = ev => { ev.stopPropagation(); m.classList.toggle('hidden') }
+        function isOpen(gi) {
+            let v = null
+            try { v = window.localStorage.getItem('pq_menuOpen' + gi) } catch (e) { v = null }
+            return v === '1' // all groups start closed
+        }
+        function show() {
+            const q = search.value.trim().toLowerCase()
+            groups.forEach((g, gi) => {
+                let any = false
+                g.items.forEach((b, k) => {
+                    const t = g.types[k]
+                    const hit = !q || (E.STEP_LABELS[t] + ' ' + STEP_HELP[t] + ' ' + t).toLowerCase().indexOf(q) >= 0
+                    const vis = q ? hit : isOpen(gi)
+                    b.classList.toggle('hidden', !vis)
+                    if (hit) any = true
+                })
+                g.head.classList.toggle('open', q ? any : isOpen(gi))
+                g.head.classList.toggle('hidden', !!q && !any)
+            })
+        }
+        search.addEventListener('input', show)
+        search.addEventListener('keydown', ev => {
+            if (ev.key === 'Escape') { m.classList.add('hidden'); return }
+            if (ev.key !== 'Enter') return
+            const first = m.querySelector('button.mi:not(.hidden)')
+            if (first) first.click()
+        })
+        show()
+        document.getElementById('btnAdd').onclick = ev => {
+            ev.stopPropagation()
+            m.classList.toggle('hidden')
+            if (!m.classList.contains('hidden')) { search.value = ''; show(); try { search.focus() } catch (e) { /* ignore */ } }
+        }
         document.addEventListener('click', ev => { if (!m.contains(ev.target)) m.classList.add('hidden') })
     }
 
