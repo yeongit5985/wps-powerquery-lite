@@ -16,7 +16,7 @@ You build a **query**: a list of steps that turns tables on your sheets into a n
 | **Pivot column** | Each value of one column becomes a new column, filled with Sum / Count / Count distinct / Average / Min / Max / First / Join text |
 | **Unpivot columns** | Turn columns into rows (Attribute + Value). Two modes: *unpivot selected columns* or *unpivot other columns* |
 | **Use first row as headers** / **Use headers as first row** | Promote or demote the header row, like Power Query |
-| **Group by** | One row per group (e.g. per Area) with Sum / Count rows / Count values / Count distinct / Average / Min / Max / First / Join text |
+| **Group by** | One row per group (e.g. per Area) with Sum / Count rows / Count values / Count distinct / Average / Min / Max / First / Join text. **Also keep** other columns (first value in each group) |
 | **Transpose** | Rows become columns. By default the column names are kept (they become the first column) |
 | Remove top rows | Delete title rows above the real headers |
 | **Keep rows** | Keep the first N rows, the last N rows or a range, or remove the last N rows (e.g. a TOTAL row) |

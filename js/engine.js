@@ -330,7 +330,8 @@
             case 'unpivot': return (s.mode === 'other' ? 'Keep ' : 'Unpivot ') + ((s.columns || []).join(', ') || '(no columns)') +
                 (s.mode === 'other' ? ', unpivot the rest' : '')
             case 'groupby': return 'By ' + ((s.groupBy || []).join(', ') || '(whole table)') + ': ' +
-                ((s.aggs || []).map(a => String(a.name || '').trim() || groupAggName(a)).join(', ') || '(nothing)')
+                ((s.aggs || []).map(a => String(a.name || '').trim() || groupAggName(a)).join(', ') || '(nothing)') +
+                ((s.keep || []).length ? ', keep ' + s.keep.length + ' other column(s)' : '')
             case 'replace': return (s.match === 'part' ? 'Replace text ' : 'Replace ') +
                 (isBlank(s.find) || s.find === '' ? 'blanks' : JSON.stringify(String(s.find))) + ' with ' +
                 (isBlank(s.replace) || s.replace === '' ? 'blank' : JSON.stringify(String(s.replace))) + ' in ' + listShort(s.columns)
@@ -876,6 +877,11 @@
         return (GROUP_SHORT[op] || op) + ' of ' + (a.column || '?')
     }
 
+    function firstValue(rows, i) {
+        for (let k = 0; k < rows.length; k++) if (!isBlank(rows[k][i])) return rows[k][i]
+        return null
+    }
+
     function stepGroupBy(t, s) {
         const gi = (s.groupBy || []).map(c => mustColumn(t, c, 'Group by'))
         const aggs = s.aggs || []
@@ -894,17 +900,24 @@
             groups[g].rows.push(r)
         })
         if (!gi.length && !groups.length) groups.push({ keys: [], rows: [] }) // one total row, even for an empty table
-        const columns = gi.map(i => t.columns[i])
+        // other columns to keep: the first value in each group, in the table's own column order
+        const ki = []
+        ;(s.keep || []).forEach(c => {
+            const i = findColumn(t.columns, c)
+            if (i >= 0 && gi.indexOf(i) < 0 && ki.indexOf(i) < 0) ki.push(i)
+        })
+        const front = ki.length ? gi.concat(ki).sort((a, b) => a - b) : gi
+        const columns = front.map(i => t.columns[i])
         plan.forEach(p => {
             if (findColumn(columns, p.name) >= 0) throw err('Group by: two columns are named "' + p.name + '". Give the new column another name.')
             columns.push(p.name)
         })
-        const rows = groups.map(g => g.keys.concat(plan.map(p => {
+        const rows = groups.map(g => front.map(i => gi.indexOf(i) >= 0 ? g.keys[gi.indexOf(i)] : firstValue(g.rows, i)).concat(plan.map(p => {
             if (p.op === 'rows') return g.rows.length
             return aggregate(g.rows.map(r => r[p.ci]), p.op)
         })))
         const noFmt = { rows: 1, count: 1, countdistinct: 1, join: 1 }
-        const formats = gi.map(i => t.formats[i]).concat(plan.map(p => (noFmt[p.op] ? null : t.formats[p.ci] || null)))
+        const formats = front.map(i => t.formats[i]).concat(plan.map(p => (noFmt[p.op] ? null : t.formats[p.ci] || null)))
         return { columns, rows, formats }
     }
 
