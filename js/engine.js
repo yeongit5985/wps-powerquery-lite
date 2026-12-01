@@ -283,7 +283,8 @@
         removeblank: 'Remove blank rows',
         keeprows: 'Keep rows',
         transpose: 'Transpose',
-        index: 'Index column'
+        index: 'Index column',
+        numformat: 'Format cells'
     }
 
     // "Sum across columns" operations -> spreadsheet function
@@ -355,6 +356,8 @@
             case 'removeblank': return 'Remove rows where ' + ((s.columns || []).length ? listShort(s.columns) + ' are' : 'all cells are') + ' blank'
             case 'keeprows': return (KEEP_MODES[s.mode] || '?') + ': ' + (s.mode === 'range' ? (s.count || 0) + ' from row ' + (s.start || '?') : (s.count || 0))
             case 'transpose': return s.useNames === false ? 'Rows become columns' : 'Rows become columns (keep names)'
+            case 'numformat': return listShort(s.columns) + ' as ' + (NUM_CATS[s.category || 'general'] || '?') +
+                ((s.category || 'general') === 'general' ? '' : ' (' + (function () { try { return numFormatCode(s) } catch (e) { return '?' } })() + ')')
             case 'index': return '"' + (s.name || 'Index') + '" = ' + (s.start === undefined || s.start === '' ? 1 : s.start) + ', ' +
                 (s.step === undefined || s.step === '' ? 1 : s.step) + '…'
         }
@@ -404,6 +407,7 @@
             case 'keeprows': return { type: 'keeprows', mode: 'top', count: 10, start: 1 }
             case 'transpose': return { type: 'transpose', useNames: true }
             case 'index': return { type: 'index', name: 'Index', start: 1, step: 1, position: 'first' }
+            case 'numformat': return { type: 'numformat', columns: [], category: 'number', decimals: 2, thousands: true, negative: 'minus', symbol: 'RM', code: '', digits: 5, custom: '', dateOrder: 'dmy' }
         }
         throw err('Unknown step type: ' + type)
     }
@@ -1158,6 +1162,231 @@
         return out
     }
 
+    // --- Format cells (number format) ---
+
+    const NUM_CATS = {
+        general: 'General', number: 'Number', currency: 'Currency', accounting: 'Accounting', date: 'Date', time: 'Time',
+        percent: 'Percentage', fraction: 'Fraction', scientific: 'Scientific', text: 'Text', special: 'Special (leading zeros)', custom: 'Custom'
+    }
+    const NUM_CAT_HELP = {
+        general: 'No special number format.',
+        number: 'Plain numbers. Choose the decimal places, the 1,000 separator and how negative numbers look.',
+        currency: 'Money with a currency symbol in front.',
+        accounting: 'Money with the currency symbol and the decimal points lined up in the column. Zero shows as "-".',
+        date: 'Shows date values as a date. Dates typed as text (31/12/2024) are changed to real dates first.',
+        time: 'Shows time values (parts of a day) as a time.',
+        percent: 'Multiplies by 100 and shows a % sign (0.25 shows as 25%).',
+        fraction: 'Shows numbers as fractions (1.25 shows as 1 1/4).',
+        scientific: 'Shows numbers as 1.23E+05.',
+        text: 'Cells become text: they are shown exactly as written. Numbers become text too.',
+        special: 'Whole numbers with leading zeros, for codes like 00123.',
+        custom: 'Type any WPS / Excel number format code, for example #,##0.00 "kg" or 0.0%;[Red]-0.0%.'
+    }
+    const DATE_FORMATS = ['dd/mm/yyyy', 'd/m/yyyy', 'dd-mmm-yyyy', 'd-mmm-yy', 'd mmmm yyyy', 'yyyy-mm-dd', 'mmm-yy', 'mmmm yyyy', 'dddd, d mmmm yyyy', 'dd/mm/yyyy h:mm']
+    const TIME_FORMATS = ['h:mm', 'h:mm:ss', 'h:mm AM/PM', 'h:mm:ss AM/PM', '[h]:mm', 'mm:ss']
+    const FRACTION_FORMATS = {
+        '# ?/?': 'Up to one digit (1/4)', '# ??/??': 'Up to two digits (21/25)', '# ???/???': 'Up to three digits (312/943)',
+        '# ?/2': 'As halves (1/2)', '# ?/4': 'As quarters (2/4)', '# ?/8': 'As eighths (4/8)', '# ??/16': 'As sixteenths (8/16)',
+        '# ?/10': 'As tenths (3/10)', '# ??/100': 'As hundredths (30/100)'
+    }
+    const NEGATIVES = { minus: '-1,234.10', red: '1,234.10 (red)', paren: '(1,234.10)', redparen: '(1,234.10) (red)' }
+
+    function decOf(s) {
+        const d = parseInt(s.decimals, 10)
+        return isNaN(d) ? 2 : Math.max(0, Math.min(15, d))
+    }
+
+    function withNegative(pos, neg) {
+        switch (neg) {
+            case 'red': return pos + ';[Red]' + pos
+            case 'paren': return pos + '_);(' + pos + ')'
+            case 'redparen': return pos + '_);[Red](' + pos + ')'
+        }
+        return pos
+    }
+
+    function quoteSym(sym) {
+        sym = String(sym === undefined || sym === null ? 'RM' : sym)
+        if (!sym) return ''
+        return '"' + sym.replace(/"/g, '') + '"' + (/[A-Za-z]$/.test(sym) ? ' ' : '')
+    }
+
+    // The number format code for a "Format cells" step.
+    function numFormatCode(s) {
+        const dec = decOf(s)
+        const frac = dec ? '.' + new Array(dec + 1).join('0') : ''
+        switch (s.category || 'general') {
+            case 'general': return 'General'
+            case 'number': return withNegative((s.thousands !== false ? '#,##0' : '0') + frac, s.negative)
+            case 'currency': return withNegative(quoteSym(s.symbol) + '#,##0' + frac, s.negative)
+            case 'accounting': {
+                const sym = String(s.symbol === undefined || s.symbol === null ? 'RM' : s.symbol).replace(/"/g, '')
+                const q = sym ? '"' + sym + '"' : ''
+                const n = '#,##0' + frac, dash = '"-"' + new Array(dec + 1).join('?')
+                return '_-' + q + '* ' + n + '_-;-' + q + '* ' + n + '_-;_-' + q + '* ' + dash + '_-;_-@_-'
+            }
+            case 'date': return String(s.code || DATE_FORMATS[0])
+            case 'time': return String(s.code || TIME_FORMATS[0])
+            case 'percent': return '0' + frac + '%'
+            case 'fraction': return FRACTION_FORMATS[s.code] ? s.code : '# ?/?'
+            case 'scientific': return '0' + frac + 'E+00'
+            case 'text': return '@'
+            case 'special': {
+                const n = Math.max(1, Math.min(20, parseInt(s.digits, 10) || 5))
+                return new Array(n + 1).join('0')
+            }
+            case 'custom': {
+                const c = String(s.custom || '').trim()
+                if (!c) throw err('Format cells: type a custom format code')
+                return c
+            }
+        }
+        throw err('Format cells: unknown category ' + s.category)
+    }
+
+    function stepNumFormat(t, s) {
+        const idx = mustColumns(t, s.columns, 'Format cells')
+        const code = numFormatCode(s)
+        const cat = s.category || 'general'
+        const numeric = { number: 1, currency: 1, accounting: 1, percent: 1, fraction: 1, scientific: 1, special: 1 }
+        const out = cloneTable(t)
+        idx.forEach(i => {
+            const fmt = t.formats[i]
+            out.rows.forEach(r => {
+                const v = r[i]
+                if (isBlank(v)) return
+                if (cat === 'text') r[i] = textOf(v, fmt)
+                else if (typeof v === 'string') {
+                    // text that is really a number / date becomes one, so the format can show it
+                    const nv = cat === 'date' ? parseDate(v, s.dateOrder || 'dmy') : (numeric[cat] ? parseNumberLoose(v) : null)
+                    if (nv !== null && nv !== undefined) r[i] = nv
+                }
+            })
+            out.formats[i] = code
+        })
+        return out
+    }
+
+    // An approximate preview of a value in a number format (for the "Sample" box only).
+    const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+    const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+    function groupThousands(s) { return s.replace(/\B(?=(\d{3})+(?!\d))/g, ',') }
+
+    function fmtDateTime(v, f) {
+        const ms = Math.round(v * 86400000)
+        const d = new Date(Date.UTC(1899, 11, 30) + ms)
+        const p = x => (x < 10 ? '0' : '') + x
+        const ampm = /AM\/PM/i.test(f)
+        let H = d.getUTCHours()
+        const hh = ampm ? (H % 12 || 12) : H
+        const toks = f.match(/\[h+\]|yyyy|yy|mmmm|mmm|mm|m|dddd|ddd|dd|d|hh|h|ss|s|AM\/PM|"[^"]*"|\\.|./gi) || []
+        let prevH = false
+        return toks.map((tk, k) => {
+            const lo = tk.toLowerCase()
+            if (/^\[h+\]$/.test(lo)) { prevH = true; return String(Math.floor(v * 24)) }
+            if (lo === 'yyyy') return String(d.getUTCFullYear())
+            if (lo === 'yy') return p(d.getUTCFullYear() % 100)
+            if (lo === 'mmmm') return MONTH_NAMES[d.getUTCMonth()]
+            if (lo === 'mmm') return MONTH_NAMES[d.getUTCMonth()].slice(0, 3)
+            if (lo === 'mm' || lo === 'm') {
+                // minutes after an hour or before seconds
+                const next = toks.slice(k + 1).join('').toLowerCase().replace(/[^a-z]/g, '')
+                const mins = prevH || next.indexOf('s') === 0
+                if (mins) { prevH = false; return lo === 'mm' ? p(d.getUTCMinutes()) : String(d.getUTCMinutes()) }
+                return lo === 'mm' ? p(d.getUTCMonth() + 1) : String(d.getUTCMonth() + 1)
+            }
+            if (lo === 'dddd') return DAY_NAMES[d.getUTCDay()]
+            if (lo === 'ddd') return DAY_NAMES[d.getUTCDay()].slice(0, 3)
+            if (lo === 'dd') return p(d.getUTCDate())
+            if (lo === 'd') return String(d.getUTCDate())
+            if (lo === 'hh') { prevH = true; return p(hh) }
+            if (lo === 'h') { prevH = true; return String(hh) }
+            if (lo === 'ss') return p(d.getUTCSeconds())
+            if (lo === 's') return String(d.getUTCSeconds())
+            if (lo === 'am/pm') return H < 12 ? 'AM' : 'PM'
+            if (tk.charAt(0) === '"') return tk.slice(1, -1)
+            if (tk.charAt(0) === '\\') return tk.slice(1)
+            return tk
+        }).join('')
+    }
+
+    function fmtFraction(v, f) {
+        const m = f.match(/(\?+)\/(\?+|\d+)/)
+        const neg = v < 0, a = Math.abs(v)
+        let whole = Math.floor(a), rest = a - whole, num = 0, den = 1
+        if (m && /^\d+$/.test(m[2])) { den = parseInt(m[2], 10); num = Math.round(rest * den) }
+        else {
+            const maxDen = Math.pow(10, m ? m[2].length : 1) - 1
+            let best = 1e9
+            for (let q = 1; q <= maxDen; q++) { const pnum = Math.round(rest * q); const e = Math.abs(rest - pnum / q); if (e < best - 1e-12) { best = e; num = pnum; den = q } }
+        }
+        if (num === den) { whole++; num = 0 }
+        const fr = num ? num + '/' + den : ''
+        return (neg ? '-' : '') + (whole || !fr ? String(whole) : '') + (whole && fr ? ' ' : '') + fr
+    }
+
+    function formatSample(v, code) {
+        if (isBlank(v)) return ''
+        code = String(code || 'General')
+        if (/^general$/i.test(code)) return textOf(v, null)
+        if (code === '@' || typeof v !== 'number') return String(v)
+        const secs = code.split(';')
+        let f = secs[0], neg = false
+        if (v < 0 && secs.length > 1) { f = secs[1]; neg = true }
+        else if (v === 0 && secs.length > 2) f = secs[2]
+        const red = /\[Red\]/i.test(f)
+        f = f.replace(/\[[^\]]*\]/g, function (x) { return /^\[h+\]$/i.test(x) ? x : '' })
+        const av = neg ? Math.abs(v) : v
+        let out
+        const bare = f.replace(/"[^"]*"/g, '')
+        if (looksDateFormat(f) || /[hs]/i.test(bare)) out = fmtDateTime(av, f)
+        else if (/\?\/[\d?]/.test(f)) out = fmtFraction(av, f)
+        else {
+            // literals around the number
+            let pre = '', post = '', body = ''
+            const toks = f.match(/"[^"]*"|_.|\*.|\\.|[#0?,.%Ee+\-]+|./g) || []
+            let seen = false
+            toks.forEach(tk => {
+                let txt
+                if (tk.charAt(0) === '"') txt = tk.slice(1, -1)
+                else if (tk.charAt(0) === '_') txt = ' '
+                else if (tk.charAt(0) === '*') txt = ' '
+                else if (tk.charAt(0) === '\\') txt = tk.slice(1)
+                else if (/[#0?]/.test(tk)) { body += tk; seen = true; return }
+                else if (tk === '%' || tk === ',' || tk === '.') { if (seen && tk !== '%') { body += tk; return } txt = tk; if (tk === '%') body += '%' }
+                else txt = tk
+                if (txt === undefined || (tk === '%')) return
+                if (seen) post += txt; else pre += txt
+            })
+            const pct = body.indexOf('%') >= 0 || /%/.test(post)
+            let x = pct ? av * 100 : av
+            const sci = /E[+-]/i.test(body)
+            const dm = body.replace(/E[+-]0+/i, '').match(/\.([0#?]*)/)
+            const dec = dm ? dm[1].length : 0
+            if (sci) {
+                const e = x.toExponential(dec).split('e')
+                const ex = parseInt(e[1], 10)
+                out = e[0] + 'E' + (ex < 0 ? '-' : '+') + (Math.abs(ex) < 10 ? '0' : '') + Math.abs(ex)
+            } else {
+                const intPart = body.split('.')[0]
+                let s2 = Math.abs(x).toFixed(dec)
+                if (/,/.test(intPart)) { const ps = s2.split('.'); ps[0] = groupThousands(ps[0]); s2 = ps.join('.') }
+                const zeros = (intPart.match(/0/g) || []).length
+                const ip = s2.split('.')
+                while (ip[0].length < zeros) ip[0] = '0' + ip[0]
+                if (zeros === 0 && ip[0] === '0' && dec) ip[0] = ''
+                s2 = ip.join('.')
+                if (!/[0#]/.test(body)) s2 = ''          // "?" only: an empty slot (accounting zero "-")
+                const minus = x < 0 && /[1-9]/.test(s2)
+                out = s2 + (pct ? '%' : '')
+                if (minus) { out = pre.trim() ? '-' + pre + out : pre + '-' + out; pre = '' }
+            }
+            out = pre + out + post.replace('%', '')
+        }
+        return out.trim() + (red ? ' (red)' : '')
+    }
+
     // --- Extract text ---
 
     const EXTRACT_OPS = {
@@ -1386,6 +1615,7 @@
             case 'keeprows': return stepKeepRows(t, s)
             case 'transpose': return stepTranspose(t, s)
             case 'index': return stepIndex(t, s)
+            case 'numformat': return stepNumFormat(t, s)
         }
         throw err('Unknown step type: ' + s.type)
     }
@@ -1431,6 +1661,7 @@
         translateFormula, formulaColumns, sourceLabel, sourceShortName,
         STEP_LABELS, JOIN_KINDS, FILTER_OPS, AGGS, ROW_OPS, ROW_OP_LABELS, asCustom, isFormulaStep, stepSummary, newStep, applyStep, runSteps,
         GROUP_OPS, TEXT_OPS, TYPES, EXTRACT_OPS, MATH_OPS, KEEP_MODES, groupAggName, changeTypeFailures,
+        NUM_CATS, NUM_CAT_HELP, DATE_FORMATS, TIME_FORMATS, FRACTION_FORMATS, NEGATIVES, numFormatCode, formatSample,
         textOf, autoType, parseNumberLoose, parseDate, looksDateFormat, serialToISO, roundTo
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.engine

@@ -30,6 +30,7 @@ You build a **query**: a list of steps that turns tables on your sheets into a n
 | **Replace values** | Change one value to another (whole cell or text inside), or fill blank cells |
 | **Format text** | Trim, Clean (line breaks), UPPER, lower, Capitalize Each Word, add text at the start / end |
 | **Change type** | Make a column a decimal number, whole number, text or date. Understands `1,200`, `RM 50`, `(150)`, `12%`, `31/12/2024`, `31-Dec-2024` |
+| **Format cells** | Number format of the ticked columns, like the Number tab of WPS Format Cells: General, Number (decimals, 1,000 separator, negative style), Currency (RM, $, …), Accounting, Date, Time, Percentage, Fraction, Scientific, Text, Special (leading zeros) or a Custom code. Shows a sample, and the preview shows the formatted values |
 | **Extract text** | First / last characters, characters from a position, text before / after / between delimiters, length |
 | **Round / number math** | Round, round up, round down (any decimals, also -2 for hundreds), add, subtract, multiply, divide, absolute value |
 | Rename, Filter, Sort, Remove duplicates | Small clean-up steps |

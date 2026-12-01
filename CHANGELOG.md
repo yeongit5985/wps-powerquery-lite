@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0
+- New step **Format cells** (in "Change values"): set the number format of the ticked columns, like the Number tab of the WPS Format Cells window. Categories: General, Number (decimal places, 1,000 separator, negative numbers as -1,234.10 / red / (1,234.10)), Currency (RM, $, S$, €, £, … or your own), Accounting, Date, Time, Percentage, Fraction, Scientific, Text, Special (leading zeros, e.g. 00123) and Custom (any format code).
+  - A **Sample** box shows how the first value will look.
+  - Numbers stored as text ("1,200") become numbers, and text dates (31/12/2024) become real dates, so the format can show them. **Text** turns the values into text.
+- The preview now shows numbers with their number format (e.g. `RM 1,234.50`, `25%`, `31-Dec-24`), close to how they look on the sheet.
+
 ## 1.4.2
 - Queries panel: new **Load…** button on each query. Choose Table, PivotTable, Plain range or Connection only, and the sheet and cell, then click Load. No need to open the editor.
 

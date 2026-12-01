@@ -158,7 +158,7 @@ const init = mock + `
     // 5b. every new transform step: the form opens without page errors
     await openEditor({ type: 'range', sheet: 'Sales', address: '' })
     await page.waitForSelector('#steps li')
-    const newTypes = ['groupby', 'replace', 'fill', 'split', 'combine', 'text', 'changetype', 'extract', 'math', 'removecols', 'removeblank', 'keeprows', 'transpose', 'index']
+    const newTypes = ['groupby', 'replace', 'fill', 'split', 'combine', 'text', 'changetype', 'extract', 'math', 'removecols', 'removeblank', 'keeprows', 'transpose', 'index', 'numformat']
     const formTitles = []
     for (const ty of newTypes) {
         await page.click('#steps li >> nth=0')
@@ -208,6 +208,29 @@ const init = mock + `
     await page.click('#btnAdd')
     await page.screenshot({ path: path.join(shots, 'editor-menu-1.3.png') })
     await page.mouse.click(1150, 740) // click outside closes the menu
+
+    // 5d2. Format cells: Qty as currency RM, then a date format on Date
+    await page.click('#steps li >> nth=0')
+    await add('Format cells')
+    await page.locator('#form .checklist .ci:has-text("Qty") input').check()
+    await page.waitForTimeout(50)
+    await page.click('#form .nf-cat[data-cat="currency"]')
+    await page.waitForTimeout(100)
+    const nf = { sample: await page.textContent('#form .nf-sample'), code: await page.textContent('#form .nf code'), cell: await page.textContent('.grid tbody tr:first-child td:nth-child(5)') }
+    await page.screenshot({ path: path.join(shots, 'editor-format-cells.png') })
+    await page.click('#form .nf-cat[data-cat="date"]')
+    await page.waitForTimeout(100)
+    const nfDate = await page.$$eval('#form .nf-right select option', os => os.map(o => o.textContent))
+    console.log('format cells:', JSON.stringify(nf), '| date types:', nfDate.slice(0, 3).join(' | '))
+    if (nf.sample !== 'RM 3.00' || nf.cell !== 'RM 3.00') errors.push('format cells sample / preview wrong: ' + JSON.stringify(nf))
+    await page.click('#form .nf-cat[data-cat="custom"]')
+    await page.fill('#form .nf-right input[type=text]', '0.0 "pcs"')
+    await page.waitForTimeout(700)
+    const nfc = { sample: await page.textContent('#form .nf-sample'), cell: await page.textContent('.grid tbody tr:first-child td:nth-child(5)') }
+    console.log('format cells custom:', JSON.stringify(nfc))
+    if (nfc.sample !== '3.0 pcs' || nfc.cell !== '3.0 pcs') errors.push('custom format sample wrong: ' + JSON.stringify(nfc))
+    await page.click('#steps li.sel .tools button.danger')
+    await page.waitForTimeout(50)
 
     // 5e. collapse the steps list and the step settings (double-click on the drag line resets its size first)
     await page.dblclick('#splitter')

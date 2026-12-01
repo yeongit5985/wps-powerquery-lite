@@ -169,6 +169,46 @@ t('group by: keep other columns (first value, own column order)', () => {
     assert.ok(/keep 1 other column/.test(E.stepSummary({ type: 'groupby', groupBy: ['Item'], aggs: [{ op: 'sum', column: 'Qty' }], keep: ['Unit'] })))
 })
 
+t('format cells: format codes, text / date conversion, sample text', () => {
+    const tb = { columns: ['Amt', 'When', 'Code'], formats: [null, null, null], rows: [[1234.5, '31/12/2024', 7], ['1,200', 45657, 12], [-3, null, null]] }
+    const f = st => A(tb, Object.assign({ type: 'numformat', columns: ['Amt'] }, st))
+    assert.strictEqual(f({ category: 'number', decimals: 2 }).formats[0], '#,##0.00')
+    assert.strictEqual(f({ category: 'number', decimals: 0, thousands: false, negative: 'red' }).formats[0], '0;[Red]0')
+    assert.strictEqual(f({ category: 'number' }).rows[1][0], 1200)                    // number stored as text becomes a number
+    assert.strictEqual(f({ category: 'currency', symbol: 'RM', decimals: 2 }).formats[0], '"RM" #,##0.00')
+    assert.strictEqual(f({ category: 'currency', symbol: '$', decimals: 0, negative: 'paren' }).formats[0], '"$"#,##0_);("$"#,##0)')
+    assert.strictEqual(f({ category: 'percent', decimals: 1 }).formats[0], '0.0%')
+    assert.strictEqual(f({ category: 'scientific', decimals: 2 }).formats[0], '0.00E+00')
+    assert.strictEqual(f({ category: 'special', digits: 6 }).formats[0], '000000')
+    assert.strictEqual(f({ category: 'general' }).formats[0], 'General')
+    assert.throws(() => f({ category: 'custom', custom: ' ' }), /custom format code/)
+    const d = A(tb, { type: 'numformat', columns: ['When'], category: 'date', code: 'd-mmm-yy' })
+    assert.strictEqual(d.rows[0][1], 45657)                                          // text date became a real date
+    assert.strictEqual(d.formats[1], 'd-mmm-yy')
+    const tx = A(tb, { type: 'numformat', columns: ['Code', 'Amt'], category: 'text' })
+    assert.deepStrictEqual([tx.rows[0][2], tx.rows[0][0], tx.formats[2]], ['7', '1234.5', '@'])
+    assert.throws(() => A(tb, { type: 'numformat', columns: ['Nope'], category: 'number' }), /Nope/)
+    assert.ok(/Amt as Currency/.test(E.stepSummary({ type: 'numformat', columns: ['Amt'], category: 'currency', symbol: 'RM' })))
+    const S = E.formatSample
+    assert.strictEqual(S(1234.5, '#,##0.00'), '1,234.50')
+    assert.strictEqual(S(-1234.5, '#,##0.00_);(#,##0.00)'), '(1,234.50)')
+    assert.strictEqual(S(-5, '0;[Red]0'), '5 (red)')
+    assert.strictEqual(S(1234.5, '"RM" #,##0.00'), 'RM 1,234.50')
+    assert.strictEqual(S(-7, '"RM" #,##0.00'), '-RM 7.00')
+    assert.strictEqual(S(0, E.numFormatCode({ category: 'accounting', symbol: 'RM' })), 'RM -')
+    assert.strictEqual(S(0.256, '0.0%'), '25.6%')
+    assert.strictEqual(S(123456, '0.00E+00'), '1.23E+05')
+    assert.strictEqual(S(1.25, '# ?/?'), '1 1/4')
+    assert.strictEqual(S(45657, 'd-mmm-yy'), '31-Dec-24')
+    assert.strictEqual(S(45657, 'dddd, d mmmm yyyy'), 'Tuesday, 31 December 2024')
+    assert.strictEqual(S(0.5625, 'h:mm AM/PM'), '1:30 PM')
+    assert.strictEqual(S(0.5625, 'h:mm'), '13:30')
+    assert.strictEqual(S(45657.5625, 'dd/mm/yyyy h:mm'), '31/12/2024 13:30')
+    assert.strictEqual(S(123, '000000'), '000123')
+    assert.strictEqual(S(1234.56, '#,##0.0 "kg"'), '1,234.6 kg')
+    assert.strictEqual(S('abc', '#,##0'), 'abc')
+})
+
 const mess = {
     columns: ['Code', 'Name', 'Qty', 'Area'],
     rows: [['A-01-X', '  john   SMITH ', '1,200', 'Tower'], ['B-22', 'mary\njane', 5, null], [null, "o'neil", 'n/a', null], ['C-3-Y-Z', 'bob', 2.5, 'Podium']],
