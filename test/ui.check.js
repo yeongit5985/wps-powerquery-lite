@@ -174,7 +174,7 @@ const init = mock + `
 
     // 5c. group by Region, Sum of Qty + Count rows
     await page.click('#btnAdd'); await openGroupOf('groupby'); await page.click('#addMenu button[data-type="groupby"]'); await page.waitForTimeout(50)
-    await page.locator('#form .checklist .ci:has-text("Region") input').check()
+    await page.locator('#form .checklist').nth(0).locator('.ci:has-text("Region") input').check()
     await page.waitForTimeout(50)
     await page.locator('#form table.keys select').nth(1).selectOption('Qty')
     await page.click('#form button:has-text("+ Add another summary")')
@@ -183,6 +183,11 @@ const init = mock + `
     const gHead = await page.$$eval('.grid thead th', ths => ths.map(t => t.textContent))
     const gRows = await page.$$eval('.grid tbody tr', trs => trs.map(tr => Array.from(tr.children).slice(1).map(td => td.textContent).join('/')))
     console.log('group by:', gHead.join(','), '|', gRows.join('  '))
+    await page.locator('#form .checklist').nth(1).locator('.ci:has-text("Date") input').check()
+    await page.waitForTimeout(100)
+    const kHead = await page.$$eval('.grid thead th', ths => ths.map(t => t.textContent))
+    console.log('group by + keep Date:', kHead.join(','))
+    if (kHead.join(',') !== '#,Date,Region,Sum of Qty,Count') errors.push('group by keep columns wrong: ' + kHead.join(','))
     await page.screenshot({ path: path.join(shots, 'editor-groupby.png') })
 
     // 5d. split ProductID after the first 1 character, then change the number part to a number

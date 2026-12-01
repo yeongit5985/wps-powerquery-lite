@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.1
+- **Group by**: new **Also keep** list. Tick other columns (for example Description, Unit, Contract Rate) to keep them in the result, with the value from the first row of each group (blank cells are skipped). They keep their place in the table; the summaries come at the end.
+
 ## 1.4.0
 - New **Load…** button with a **Load to** window: load the result as a **Table** (WPS table with filter buttons, the default for new queries), a **PivotTable**, a **Plain range** (as before) or **Connection only**. The choice is saved with the query and used by Refresh and Refresh all.
   - PivotTable: the data is kept on a very hidden sheet and the PivotTable reads it, so your field layout stays after Refresh.

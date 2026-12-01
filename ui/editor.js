@@ -569,12 +569,15 @@
                 h('td', null, s.aggs.length > 1 ? h('button', { class: 'icon danger', text: '✕', title: 'Remove', onclick: () => { s.aggs.splice(i, 1); changed(true) } }) : null)))
         })
         return h('div', null,
-            h('p', { class: 'intro', text: 'Makes one row for each group of rows that have the same values in the ticked columns, with the summaries you choose. Example: group by Area, Sum of Qty. The other columns are dropped.' }),
+            h('p', { class: 'intro', text: 'Makes one row for each group of rows that have the same values in the ticked columns, with the summaries you choose. Example: group by Area, Sum of Qty. Tick columns under "Also keep" you want to see too, like Description or Unit.' }),
             frowTop('Group by', h('div', null,
                 checkList(cols, s.groupBy || [], next => { s.groupBy = next; changed(true) }),
                 h('div', { class: 'help', text: 'Tick none to get one total row for the whole table.' }))),
             frowTop('New columns', h('div', null, tbl,
-                h('button', { class: 'link', text: '+ Add another summary', onclick: () => { s.aggs.push({ name: '', op: 'sum', column: '' }); changed(true) } }))))
+                h('button', { class: 'link', text: '+ Add another summary', onclick: () => { s.aggs.push({ name: '', op: 'sum', column: '' }); changed(true) } }))),
+            frowTop('Also keep', h('div', null,
+                checkList(cols.filter(c => (s.groupBy || []).indexOf(c) < 0), s.keep || [], next => { s.keep = next; changed(true) }),
+                h('div', { class: 'help', text: 'These columns stay, with the value from the first row of each group (blank cells are skipped). They keep their place in the table; the summaries come at the end.' }))))
     }
 
     function formReplace(s) {

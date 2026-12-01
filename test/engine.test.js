@@ -157,6 +157,18 @@ t('group by: sum, count rows, average, join, whole table', () => {
     assert.throws(() => A(long, { type: 'groupby', groupBy: ['Store'], aggs: [{ op: 'sum', column: 'Sales', name: 'Store' }] }), /two columns are named/)
 })
 
+t('group by: keep other columns (first value, own column order)', () => {
+    const bq = { columns: ['Item', 'Description', 'Unit', 'Area', 'Qty'], formats: [null, null, null, null, '#,##0'], rows: [
+        ['A.1', 'Door', 'nr', 'TOWER', 2], ['A.1', 'Door', 'nr', 'PODIUM', 3], ['A.2', null, 'm2', 'TOWER', 5], ['A.2', 'Wall', 'm2', 'TOWER', 1]] }
+    const g = A(bq, { type: 'groupby', groupBy: ['Item'], aggs: [{ op: 'sum', column: 'Qty', name: 'Total Qty' }], keep: ['Unit', 'Description', 'Item', 'Gone'] })
+    assert.deepStrictEqual(g.columns, ['Item', 'Description', 'Unit', 'Total Qty'])
+    assert.deepStrictEqual(g.rows, [['A.1', 'Door', 'nr', 5], ['A.2', 'Wall', 'm2', 6]])
+    assert.deepStrictEqual(g.formats, [null, null, null, '#,##0'])
+    const g2 = A(bq, { type: 'groupby', groupBy: ['Area', 'Item'], aggs: [{ op: 'sum', column: 'Qty' }], keep: ['Description'] })
+    assert.deepStrictEqual(g2.columns, ['Item', 'Description', 'Area', 'Sum of Qty'])
+    assert.ok(/keep 1 other column/.test(E.stepSummary({ type: 'groupby', groupBy: ['Item'], aggs: [{ op: 'sum', column: 'Qty' }], keep: ['Unit'] })))
+})
+
 const mess = {
     columns: ['Code', 'Name', 'Qty', 'Area'],
     rows: [['A-01-X', '  john   SMITH ', '1,200', 'Tower'], ['B-22', 'mary\njane', 5, null], [null, "o'neil", 'n/a', null], ['C-3-Y-Z', 'bob', 2.5, 'Podium']],
