@@ -296,6 +296,23 @@ t('load as PivotTable: hidden data sheet, refresh keeps the same PivotTable, swi
     const fNew = pt.addDataField('Qty')                      // dragged in later: the event handler formats it
     assert.strictEqual(IO.applyPivotFormats(pt, q.lastOutput.formats), 1)
     assert.strictEqual(fNew.NumberFormat, '#,##0.00')
+    // layout: whole table tabular + no subtotals, Section compact, Region repeats labels
+    const fSec = pt.addRowField('ProductID'), fReg = pt.addRowField('Region'), fOther = pt.addRowField('Date')
+    const sq1 = R.findQuery(R.listQueries(WB), 'SalesPivot')
+    sq1.pivotLayout = { form: 'tabular', repeat: 'no', subtotals: 'off', grand: 'rows', blank: 'keep',
+        fields: { ProductID: { form: 'compact' }, Region: { repeat: 'yes', subtotal: 'on' } } }
+    R.saveQuery(WB, sq1, 'SalesPivot')
+    R.refresh(WB, 'SalesPivot')
+    assert.strictEqual(pt.rowAxis, 1)
+    assert.strictEqual(pt.repeatAll, 1)
+    assert.deepStrictEqual([pt.RowGrand, pt.ColumnGrand], [true, false])
+    assert.deepStrictEqual([fSec.LayoutForm, fSec.LayoutCompactRow, fSec.RepeatLabels], [1, true, false])
+    assert.deepStrictEqual([fReg.LayoutForm, fReg.LayoutCompactRow, fReg.RepeatLabels, fReg.subtotals], [0, false, true, true])
+    assert.deepStrictEqual([fOther.LayoutForm, fOther.LayoutCompactRow, fOther.subtotals], [0, false, false])
+    // 'keep' everywhere: nothing is touched
+    fOther.LayoutForm = 1; fOther.LayoutCompactRow = true
+    assert.strictEqual(IO.applyPivotLayout(pt, { form: 'keep', repeat: 'keep', fields: {} }), 0)
+    assert.deepStrictEqual([fOther.LayoutForm, fOther.LayoutCompactRow], [1, true])
     // switch to Connection only: PivotTable and data sheet are removed
     const sq = R.findQuery(R.listQueries(WB), 'SalesPivot'); sq.loadAs = 'none'; sq.loadToSheet = false
     R.saveQuery(WB, sq, 'SalesPivot')

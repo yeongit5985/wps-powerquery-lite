@@ -181,7 +181,7 @@
             if (lastKind !== mode || (lastKind !== 'range' && moved)) { IO.clearOutput(wb, last); last = null }
         }
         const written = mode === 'pivot' ?
-            IO.writePivot(wb, res.table, res.live, out, last, { queryName: q.name, pivotName: IO.safeObjName(q.name, 'PQ_') }) :
+            IO.writePivot(wb, res.table, res.live, out, last, { queryName: q.name, pivotName: IO.safeObjName(q.name, 'PQ_'), layout: q.pivotLayout || null }) :
             IO.writeOutput(wb, res.table, res.live, out, last, { style: mode, tableName: IO.safeObjName(q.name, 'PQ_') })
         q.output = { sheet: written.sheet, cell: (q.output && q.output.cell) || 'A1' }
         q.lastOutput = written

@@ -33,7 +33,9 @@ function pqFormatPivot(pt) {
     const name = String(pt.Name)
     R.listQueries(wbName).forEach(q => {
         const lo = q.lastOutput
-        if (lo && lo.kind === "pivot" && lo.pivot === name && lo.formats) IO.applyPivotFormats(pt, lo.formats)
+        if (!lo || lo.kind !== "pivot" || lo.pivot !== name) return
+        if (q.pivotLayout) IO.applyPivotLayout(pt, q.pivotLayout)
+        if (lo.formats) IO.applyPivotFormats(pt, lo.formats)
     })
 }
 

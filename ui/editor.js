@@ -1014,7 +1014,81 @@
             r.addEventListener('change', markKind)
             box.appendChild(lab)
         })
+        S.layoutDraft = JSON.parse(JSON.stringify(q.pivotLayout || defaultLayout()))
+        S.layoutDraft.fields = S.layoutDraft.fields || {}
         markKind()
+    }
+
+    // ---------- PivotTable layout (in the Load window) ----------
+
+    function defaultLayout() { return { form: 'keep', repeat: 'keep', subtotals: 'keep', grand: 'keep', blank: 'keep', fields: {} } }
+
+    const KEEP = ['keep', '(as set in WPS)']
+    const LAYOUT_OPTS = {
+        form: [KEEP, ['compact', 'Compact form'], ['outline', 'Outline form'], ['tabular', 'Tabular form']],
+        repeat: [KEEP, ['yes', 'Repeat all item labels'], ['no', 'Do not repeat item labels']],
+        subtotals: [KEEP, ['off', 'No subtotals'], ['on', 'Show subtotals']],
+        grand: [KEEP, ['both', 'On for rows and columns'], ['rows', 'On for rows only'], ['cols', 'On for columns only'], ['none', 'Off']],
+        blank: [KEEP, ['yes', 'Blank line after each item'], ['no', 'No blank lines']]
+    }
+    const SAME = ['', '(same as whole table)']
+    const FIELD_OPTS = {
+        form: [SAME, ['compact', 'Compact: next field under it'], ['outline', 'Outline: own column, own row'], ['tabular', 'Tabular: own column']],
+        repeat: [SAME, ['yes', 'Repeat'], ['no', 'Do not repeat']],
+        subtotal: [SAME, ['off', 'Off'], ['on', 'On']]
+    }
+    // field names that are usually headings in a BQ: they go compact, above the items
+    const HEADING_RE = /section|bq\s*desc|heading|trade|element|bill|^group/i
+
+    function resultColumns() {
+        if (!S.res || !S.res.snapshots) return []
+        const t = S.res.snapshots[S.res.snapshots.length - 1]
+        return t ? t.columns.slice() : []
+    }
+
+    function bqPreset() {
+        const L = { form: 'tabular', repeat: 'yes', subtotals: 'off', grand: 'both', blank: 'keep', fields: {} }
+        resultColumns().forEach(c => { if (HEADING_RE.test(String(c).replace(/\s+/g, ' '))) L.fields[c] = { form: 'compact', repeat: 'no' } })
+        return L
+    }
+
+    function renderLayout() {
+        const box = document.getElementById('ldPivot')
+        box.innerHTML = ''
+        const L = S.layoutDraft || (S.layoutDraft = defaultLayout())
+        L.fields = L.fields || {}
+        const sel = (o, v, fn) => selectEl(o, v === undefined || v === null ? o[0][0] : v, fn)
+        box.appendChild(h('div', { class: 'ld-head' }, h('b', { text: 'PivotTable layout' }),
+            h('span', { class: 'grow' }),
+            h('button', { class: 'link small', id: 'ldPreset', text: 'Use "BQ report" layout', title: 'Section / BQ Description as headings above the items (compact), the other fields in tabular columns, no subtotals', onclick: () => { S.layoutDraft = bqPreset(); renderLayout() } }),
+            h('button', { class: 'link small', text: 'Reset', title: 'Leave the layout as you set it in WPS', onclick: () => { S.layoutDraft = defaultLayout(); renderLayout() } })))
+        const whole = h('div', { class: 'ld-whole' },
+            frow('Report layout', sel(LAYOUT_OPTS.form, L.form, v => { L.form = v })),
+            frow('Item labels', sel(LAYOUT_OPTS.repeat, L.repeat, v => { L.repeat = v })),
+            frow('Subtotals', sel(LAYOUT_OPTS.subtotals, L.subtotals, v => { L.subtotals = v })),
+            frow('Grand totals', sel(LAYOUT_OPTS.grand, L.grand, v => { L.grand = v })),
+            frow('Blank rows', sel(LAYOUT_OPTS.blank, L.blank, v => { L.blank = v })))
+        box.appendChild(whole)
+        const cols = resultColumns()
+        const tbl = h('table', { class: 'ld-fields' })
+        tbl.appendChild(h('tr', null, h('th', { text: 'Field (when it is in Rows)' }), h('th', { text: 'Layout' }), h('th', { text: 'Item labels' }), h('th', { text: 'Subtotal' })))
+        cols.forEach(c => {
+            const f = L.fields[c] || {}
+            const upd = (k, v) => {
+                const cur = L.fields[c] || {}
+                if (v) cur[k] = v; else delete cur[k]
+                if (Object.keys(cur).length) L.fields[c] = cur; else delete L.fields[c]
+                tr.classList.toggle('set', !!L.fields[c])
+            }
+            const tr = h('tr', { class: L.fields[c] ? 'set' : '', 'data-field': c },
+                h('td', { class: 'fname', text: String(c).replace(/\s+/g, ' '), title: c }),
+                h('td', null, sel(FIELD_OPTS.form, f.form || '', v => upd('form', v))),
+                h('td', null, sel(FIELD_OPTS.repeat, f.repeat || '', v => upd('repeat', v))),
+                h('td', null, sel(FIELD_OPTS.subtotal, f.subtotal || '', v => upd('subtotal', v))))
+            tbl.appendChild(tr)
+        })
+        box.appendChild(h('div', { class: 'ld-fwrap' }, tbl))
+        box.appendChild(h('div', { class: 'help', text: 'Drag the fields into Rows / Columns / Values in the WPS PivotTable panel as usual. These settings are applied on every Load and Refresh (and right after you drag a field, where WPS allows). "(as set in WPS)" leaves that setting alone.' }))
     }
 
     function chosenKind() {
@@ -1027,6 +1101,10 @@
         Array.prototype.forEach.call(document.querySelectorAll('#ldKinds .kind'), l => l.classList.toggle('on', l.getAttribute('data-kind') === k))
         document.getElementById('ldWhere').classList.toggle('off', k === 'none')
         document.getElementById('ldGo').textContent = k === 'none' ? 'Save (connection only)' : 'Load'
+        const pv = document.getElementById('ldPivot')
+        pv.classList.toggle('hidden', k !== 'pivot')
+        document.querySelector('#loadDlg .dlg').classList.toggle('wide', k === 'pivot')
+        if (k === 'pivot' && !pv.childNodes.length) renderLayout()
     }
 
     // take the choices from the Load window into the query
@@ -1038,11 +1116,17 @@
         q.output = q.output || {}
         q.output.sheet = document.getElementById('outSheet').value.trim()
         q.output.cell = (document.getElementById('outCell').value.trim() || 'A1').toUpperCase()
+        if (k === 'pivot' && S.layoutDraft) {
+            const L = S.layoutDraft
+            const any = Object.keys(L.fields || {}).length || ['form', 'repeat', 'subtotals', 'grand', 'blank'].some(x => L[x] && L[x] !== 'keep')
+            if (any) q.pivotLayout = L; else delete q.pivotLayout
+        }
         S.dirty = true
         updateLoadSummary()
     }
 
     function openLoadDialog() {
+        document.getElementById('ldPivot').innerHTML = ''
         syncDialog()
         document.getElementById('loadDlg').classList.remove('hidden')
         try { document.getElementById('ldGo').focus() } catch (e) { /* ignore */ }

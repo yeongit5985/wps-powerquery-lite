@@ -126,6 +126,11 @@ const init = mock + `
     await page.fill('#qName', 'BudgetPivot')
     await page.click('#btnLoadTo')
     await page.click('#ldKinds .kind[data-kind="pivot"]')
+    await page.waitForSelector('#ldPivot:not(.hidden) .ld-fields')
+    await page.locator('#ldPivot .ld-whole select').nth(0).selectOption('tabular')
+    await page.locator('#ldPivot .ld-whole select').nth(2).selectOption('off')
+    await page.locator('#ldPivot tr[data-field="Region"] select').nth(0).selectOption('compact')
+    await page.locator('#ldPivot tr[data-field="Region"] select').nth(1).selectOption('no')
     await page.screenshot({ path: path.join(shots, 'editor-load-pivot.png') })
     await page.click('#ldGo')
     await page.waitForFunction(() => window.__pqLoaded === true || document.getElementById('status').className.indexOf('error') >= 0, null, { timeout: 5000 })
@@ -135,6 +140,9 @@ const init = mock + `
     })
     console.log('pivot load:', JSON.stringify(pv), '| summary:', await page.textContent('#btnLoadTo'))
     if (pv.pivots !== 1) errors.push('PivotTable not created')
+    const lay = await page.evaluate(() => JSON.stringify(PQ.runner.findQuery(PQ.runner.listQueries('Demo.xlsx'), 'BudgetPivot').pivotLayout))
+    console.log('pivot layout saved:', lay)
+    if (lay !== JSON.stringify({ form: 'tabular', repeat: 'keep', subtotals: 'off', grand: 'keep', blank: 'keep', fields: { Region: { form: 'compact', repeat: 'no' } } })) errors.push('pivot layout not saved: ' + lay)
 
     // 4d. Minimise keeps the unsaved work; "Continue editing" brings it back
     await openEditor({ type: 'range', sheet: 'Sales', address: '' })

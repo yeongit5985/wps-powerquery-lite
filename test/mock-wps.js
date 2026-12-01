@@ -139,6 +139,21 @@
     }
     // a value field the user dragged in: { SourceName, Name, NumberFormat }
     PivotTable.prototype.addDataField = function (src, fn) { const f = { SourceName: src, Name: (fn || 'Sum') + ' of ' + src, NumberFormat: 'General' }; this.dataFields.push(f); return f }
+    // row fields the user dragged in, with the Excel-like layout properties
+    PivotTable.prototype.addRowField = function (src) {
+        const f = { SourceName: src, Name: src, LayoutForm: 1, LayoutCompactRow: true, RepeatLabels: false, LayoutBlankLine: false, subtotals: true, sets: 0 }
+        Object.defineProperty(f, 'Subtotals', { get() { return [f.subtotals] }, set(a) { f.subtotals = !!a[0] } })
+        this.rowFields = this.rowFields || []
+        this.rowFields.push(f)
+        return f
+    }
+    Object.defineProperty(PivotTable.prototype, 'RowFields', {
+        get() { const a = this.rowFields || []; return { get Count() { return a.length }, Item(i) { return a[i - 1] } } }
+    })
+    PivotTable.prototype.RowAxisLayout = function (k) { this.rowAxis = k; (this.rowFields || []).forEach(f => { f.LayoutForm = k === 1 ? 0 : 1; f.LayoutCompactRow = k === 0 }) }
+    PivotTable.prototype.RepeatAllLabels = function (k) { this.repeatAll = k; (this.rowFields || []).forEach(f => { f.RepeatLabels = k === 2 }) }
+    PivotTable.prototype.RowGrand = true
+    PivotTable.prototype.ColumnGrand = true
     Object.defineProperty(PivotTable.prototype, 'DataFields', {
         get() { const a = this.dataFields; return { get Count() { return a.length }, Item(i) { return a[i - 1] } } }
     })

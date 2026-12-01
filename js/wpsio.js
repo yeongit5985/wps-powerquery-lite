@@ -492,8 +492,74 @@
             }
             const formats = pivotFormats(table, live)
             applyPivotFormats(pt, formats)
+            if (opts.layout) applyPivotLayout(pt, opts.layout)
             return { sheet: String(ws.Name), address: cellAddr, kind: 'pivot', pivot: name, dataSheet: dataName, dataAddress: d.address, formats: formats }
         })
+    }
+
+    // ---------- PivotTable layout (whole table + each row field) ----------
+    // layout = { form, repeat, subtotals, grand, blank, fields: { "<column>": { form, repeat, subtotal } } }
+    // Every setting can be 'keep' (or missing): then the add-in leaves what you set in WPS alone.
+    const ROW_AXIS = { compact: 0, tabular: 1, outline: 2 }
+    let layoutBusy = false
+
+    function setIf(obj, prop, val) {
+        let cur
+        try { cur = obj[prop] } catch (e) { cur = undefined }
+        if (cur === val) return false
+        try { obj[prop] = val; return true } catch (e) { return false }
+    }
+
+    function setSubtotals(pf, on) {
+        const arr = []
+        for (let i = 0; i < 12; i++) arr.push(i === 0 ? !!on : false)
+        try { pf.Subtotals = arr; return } catch (e) { /* try the next way */ }
+        try { pf.Subtotals(1, !!on); return } catch (e) { /* ignore */ }
+        try { pf.SetSubtotals(1, !!on) } catch (e) { /* ignore */ }
+    }
+
+    function setFieldForm(pf, form) {
+        if (form === 'compact') { setIf(pf, 'LayoutForm', 1); setIf(pf, 'LayoutCompactRow', true) }
+        else if (form === 'outline') { setIf(pf, 'LayoutForm', 1); setIf(pf, 'LayoutCompactRow', false) }
+        else if (form === 'tabular') { setIf(pf, 'LayoutCompactRow', false); setIf(pf, 'LayoutForm', 0) }
+    }
+
+    const isSet = v => v && v !== 'keep'
+
+    function applyPivotLayout(pt, layout) {
+        if (!pt || !layout || layoutBusy) return 0
+        layoutBusy = true
+        let n = 0
+        try {
+            try { pt.ManualUpdate = true } catch (e) { /* ignore */ }
+            if (isSet(layout.form) && ROW_AXIS[layout.form] !== undefined) { try { pt.RowAxisLayout(ROW_AXIS[layout.form]); n++ } catch (e) { /* ignore */ } }
+            if (isSet(layout.repeat)) { try { pt.RepeatAllLabels(layout.repeat === 'yes' ? 2 : 1); n++ } catch (e) { /* ignore */ } }
+            if (isSet(layout.grand)) {
+                if (setIf(pt, 'RowGrand', layout.grand === 'both' || layout.grand === 'rows')) n++
+                if (setIf(pt, 'ColumnGrand', layout.grand === 'both' || layout.grand === 'cols')) n++
+            }
+            const fields = layout.fields || {}
+            const byName = {}
+            Object.keys(fields).forEach(k => { byName[normField(k)] = fields[k] })
+            let rows = null
+            try { rows = coll(pt, 'RowFields') } catch (e) { rows = null }
+            if (rows) eachItem(rows, pf => {
+                let nm = ''
+                try { nm = pf.SourceName || pf.Name } catch (e) { nm = '' }
+                const f = byName[normField(nm)] || {}
+                const form = isSet(f.form) ? f.form : layout.form
+                const repeat = isSet(f.repeat) ? f.repeat : layout.repeat
+                const sub = isSet(f.subtotal) ? f.subtotal : layout.subtotals
+                if (isSet(form)) { setFieldForm(pf, form); n++ }
+                if (isSet(repeat)) { if (setIf(pf, 'RepeatLabels', repeat === 'yes')) n++ }
+                if (isSet(sub)) { setSubtotals(pf, sub === 'on'); n++ }
+                if (isSet(layout.blank)) setIf(pf, 'LayoutBlankLine', layout.blank === 'yes')
+            })
+        } finally {
+            try { pt.ManualUpdate = false } catch (e) { /* ignore */ }
+            layoutBusy = false
+        }
+        return n
     }
 
     // Number format of each result column (only the ones that have one), for the PivotTable value fields.
@@ -611,7 +677,7 @@
 
     PQ.io = {
         STORE_SHEET, SCRATCH_SHEET, app, workbook, findSheet, listSheets, listTables, listNames,
-        selectionInfo, readSource, readValues, evalFormula, writeOutput, writePivot, applyPivotFormats, clearOutput, activateSheet, safeObjName, findPivot, findListObject,
+        selectionInfo, readSource, readValues, evalFormula, writeOutput, writePivot, applyPivotFormats, applyPivotLayout, clearOutput, activateSheet, safeObjName, findPivot, findListObject,
         loadQueries, saveQueries, cleanSheetName, parseCell, safeValue, isInternalSheet
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.io
