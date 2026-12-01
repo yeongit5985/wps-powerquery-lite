@@ -133,7 +133,15 @@
         pt.RefreshTable()
         return pt
     }
-    function PivotTable(ws, addr, name, cache) { this.ws = ws; this.addr = addr; this.Name = name; this.cache = cache; this.refreshes = 0 }
+    function PivotTable(ws, addr, name, cache) {
+        this.ws = ws; this.addr = addr; this.Name = name; this.cache = cache; this.refreshes = 0
+        this.dataFields = []
+    }
+    // a value field the user dragged in: { SourceName, Name, NumberFormat }
+    PivotTable.prototype.addDataField = function (src, fn) { const f = { SourceName: src, Name: (fn || 'Sum') + ' of ' + src, NumberFormat: 'General' }; this.dataFields.push(f); return f }
+    Object.defineProperty(PivotTable.prototype, 'DataFields', {
+        get() { const a = this.dataFields; return { get Count() { return a.length }, Item(i) { return a[i - 1] } } }
+    })
     PivotTable.prototype.ChangePivotCache = function (pc) { this.cache = pc }
     PivotTable.prototype.RefreshTable = function () {
         this.refreshes++

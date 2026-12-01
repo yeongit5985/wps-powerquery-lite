@@ -281,6 +281,21 @@ t('load as PivotTable: hidden data sheet, refresh keeps the same PivotTable, swi
     assert.strictEqual(out.pivots.length, 1)
     assert.strictEqual(out.pivots[0].refreshes, 2)
     assert.strictEqual(out.Range('A3').Value2, 'PivotTable PQ_SalesPivot 6x5')
+    // value fields get the number format of their column (the user's own format is kept)
+    const pt = out.pivots[0]
+    const fQty = pt.addDataField('Qty'), fId = pt.addDataField('OrderID', 'Count'), fMine = pt.addDataField('Qty')
+    fMine.NumberFormat = '0.0'
+    const sq0 = R.findQuery(R.listQueries(WB), 'SalesPivot')
+    sq0.steps = [{ type: 'numformat', columns: ['Qty'], category: 'number', decimals: 2, thousands: true }]
+    R.saveQuery(WB, sq0, 'SalesPivot')
+    q = R.refresh(WB, 'SalesPivot')
+    assert.strictEqual(fQty.NumberFormat, '#,##0.00')
+    assert.strictEqual(fId.NumberFormat, 'General')
+    assert.strictEqual(fMine.NumberFormat, '0.0')
+    assert.strictEqual(q.lastOutput.formats.Qty, '#,##0.00')
+    const fNew = pt.addDataField('Qty')                      // dragged in later: the event handler formats it
+    assert.strictEqual(IO.applyPivotFormats(pt, q.lastOutput.formats), 1)
+    assert.strictEqual(fNew.NumberFormat, '#,##0.00')
     // switch to Connection only: PivotTable and data sheet are removed
     const sq = R.findQuery(R.listQueries(WB), 'SalesPivot'); sq.loadAs = 'none'; sq.loadToSheet = false
     R.saveQuery(WB, sq, 'SalesPivot')
