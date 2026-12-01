@@ -292,4 +292,20 @@ t('load as PivotTable: hidden data sheet, refresh keeps the same PivotTable, swi
     assert.strictEqual(R.loadMode({ loadAs: 'pivot' }), 'pivot')
 })
 
+t('setLoad (panel "Load…"): connection only -> Table on another sheet -> connection only', () => {
+    R.saveQuery(WB, { name: 'Conn', source: { type: 'range', sheet: 'Sales' }, steps: [], output: { sheet: '' }, loadToSheet: false })
+    R.refresh(WB, 'Conn')
+    let q = R.setLoad(WB, 'Conn', 'table', 'ConnOut', 'b2')
+    assert.strictEqual(q.lastOutput.kind, 'table')
+    assert.strictEqual(q.lastOutput.sheet, 'ConnOut')
+    assert.strictEqual(q.lastOutput.address, 'B2:F7')
+    const saved = R.findQuery(R.listQueries(WB), 'Conn')
+    assert.strictEqual(saved.loadAs, 'table'); assert.strictEqual(saved.loadToSheet, true); assert.strictEqual(saved.output.cell, 'B2')
+    assert.strictEqual(wb.Worksheets.Item('ConnOut').ListObjects.Count, 1)
+    q = R.setLoad(WB, 'Conn', 'none', '', '')
+    assert.strictEqual(R.loadMode(q), 'none')
+    assert.strictEqual(wb.Worksheets.Item('ConnOut').ListObjects.Count, 0)
+    assert.throws(() => R.setLoad(WB, 'Conn', 'chart', '', ''), /Unknown load type/)
+})
+
 console.log(n + ' runner tests passed')

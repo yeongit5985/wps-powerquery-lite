@@ -115,6 +115,26 @@
     function outputSheetName(q) { return IO.cleanSheetName((q.output && q.output.sheet) || q.name) }
 
     const LOAD_KINDS = { table: 'Table', pivot: 'PivotTable', range: 'Plain range', none: 'Connection only' }
+    const LOAD_HELP = {
+        table: 'A WPS table with filter buttons and banded rows. Best for most results.',
+        pivot: 'A PivotTable that reads the result (kept on a hidden sheet). Drag fields in the PivotTable panel; your layout stays after Refresh.',
+        range: 'Plain cells with a coloured header row, no table.',
+        none: 'Not written to a sheet. Other queries can still use it as a source.'
+    }
+
+    // Change how a saved query is loaded, then refresh it (used by the Queries panel).
+    function setLoad(wbName, name, kind, sheet, cell) {
+        if (!LOAD_KINDS[kind]) throw new Error('Unknown load type: ' + kind)
+        const q = findQuery(IO.loadQueries(IO.workbook(wbName)), name)
+        if (!q) throw new Error('Query "' + name + '" not found')
+        q.loadAs = kind
+        q.loadToSheet = kind !== 'none'
+        q.output = q.output || {}
+        q.output.sheet = String(sheet || '').trim()
+        q.output.cell = (String(cell || '').trim() || 'A1').toUpperCase()
+        saveQuery(wbName, q, q.name)
+        return refresh(wbName, q.name)
+    }
 
     // How a query is loaded. Old queries have no loadAs: they were plain ranges.
     function loadMode(q) {
@@ -263,7 +283,7 @@
 
     PQ.runner = {
         findQuery, makeContext, specsOf, usesQuery, preview, refreshQuery, validateQuery,
-        listQueries, getQuery, saveQuery, deleteQuery, refresh, refreshAll, notifyChanged, outputSheetName, loadMode, LOAD_KINDS
+        listQueries, getQuery, saveQuery, deleteQuery, refresh, refreshAll, notifyChanged, outputSheetName, loadMode, LOAD_KINDS, LOAD_HELP, setLoad
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.runner
 })(typeof window !== 'undefined' ? window : globalThis)

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.2
+- Queries panel: new **Load…** button on each query. Choose Table, PivotTable, Plain range or Connection only, and the sheet and cell, then click Load. No need to open the editor.
+
 ## 1.4.1
 - **Group by**: new **Also keep** list. Tick other columns (for example Description, Unit, Contract Rate) to keep them in the result, with the value from the first row of each group (blank cells are skipped). They keep their place in the table; the summaries come at the end.
 
