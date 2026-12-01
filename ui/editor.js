@@ -43,14 +43,15 @@
         removeblank: 'Delete empty rows',
         keeprows: 'First / last N rows, or a range',
         transpose: 'Rows become columns',
-        index: 'Add 1, 2, 3… numbering'
+        index: 'Add 1, 2, 3… numbering',
+        numformat: 'Number, currency, date, %… (like Format Cells)'
     }
     const MENU_GROUPS = [
         ['Combine tables', ['append', 'merge']],
         ['Table shape', ['groupby', 'pivot', 'unpivot', 'transpose', 'promote', 'demote']],
         ['Rows', ['filter', 'sort', 'dedupe', 'removeblank', 'keeprows', 'skiptop', 'fill']],
         ['Columns', ['select', 'removecols', 'rename', 'split', 'combine', 'custom', 'rowcalc', 'index']],
-        ['Change values', ['replace', 'text', 'changetype', 'extract', 'math']]
+        ['Change values', ['replace', 'text', 'changetype', 'numformat', 'extract', 'math']]
     ]
 
     // ---------- tiny DOM helpers ----------
@@ -249,7 +250,7 @@
             groupby: formGroupBy, replace: formReplace, fill: formFill, split: formSplit, combine: formCombine,
             text: formText, changetype: formChangeType, extract: formExtract, math: formMath,
             removecols: formRemoveCols, removeblank: formRemoveBlank, keeprows: formKeepRows,
-            transpose: formTranspose, index: formIndex
+            transpose: formTranspose, index: formIndex, numformat: formNumFormat
         }[step.type]
         if (fn) f.appendChild(fn(step))
         if (S.res && S.res.errorStep === S.sel - 1) f.appendChild(h('div', { class: 'msg error', text: S.res.error }))
@@ -706,6 +707,82 @@
             h('div', { class: 'help', text: 'Untick to work like Power Query Transpose (the names are lost and the columns are called Column1, Column2, …). Number formats such as dates are not kept.' }))
     }
 
+    // Format cells: like the Number tab of the WPS "Format Cells" window.
+    const CURRENCY_SYMBOLS = [['RM', 'RM'], ['$', '$'], ['S$', 'S$'], ['US$', 'US$'], ['€', '€'], ['£', '£'], ['¥', '¥'], ['₹', '₹'], ['', '(none)']]
+    const CUSTOM_PICKS = ['0', '0.00', '#,##0', '#,##0.00', '#,##0.00;[Red]-#,##0.00', '0%', '0.00%', '#,##0 "pcs"', '#,##0.00 "m²"', 'dd/mm/yyyy', 'd-mmm-yy', 'yyyy-mm', 'h:mm', '@']
+
+    function formNumFormat(s) {
+        const cat = s.category || 'general'
+        const t = inputTable()
+        // a sample value: the first filled cell of the first ticked column
+        let sv = null
+        if (t) {
+            ;(s.columns || []).some(c => {
+                const j = t.columns.indexOf(c)
+                if (j < 0) return false
+                const r = t.rows.filter(row => !E.isBlank(row[j]))[0]
+                if (r) { sv = r[j]; return true }
+                return false
+            })
+        }
+        const sampleBox = h('div', { class: 'nf-sample' })
+        const codeBox = h('code')
+        const refresh = () => {
+            sampleBox.innerHTML = ''
+            codeBox.textContent = ''
+            let code
+            try { code = E.numFormatCode(s) } catch (e) { sampleBox.appendChild(h('span', { class: 'muted', text: e.message })); return }
+            codeBox.textContent = code
+            if (sv === null) { sampleBox.appendChild(h('span', { class: 'muted', text: (s.columns || []).length ? '(the ticked column is empty)' : 'Tick a column to see a sample' })); return }
+            let v = sv
+            try { v = E.applyStep({ columns: ['x'], formats: [t.formats[t.columns.indexOf(s.columns.filter(c => t.columns.indexOf(c) >= 0)[0])] || null], rows: [[sv]] }, Object.assign({}, s, { columns: ['x'] })).rows[0][0] } catch (e) { v = sv }
+            let txt = E.formatSample(v, code)
+            const red = / \(red\)$/.test(txt)
+            if (red) txt = txt.slice(0, -6)
+            sampleBox.appendChild(h('span', { class: red ? 'red' : '', text: txt }))
+        }
+        const live = fn => v => { fn(v); S.dirty = true; changed(false); refresh() }
+        const decRow = () => frow('Decimal places', textEl(s.decimals === undefined ? 2 : s.decimals, live(v => { s.decimals = v }), { style: 'width:60px', type: 'number', min: '0', max: '15' }))
+        const negRow = () => frow('Negative numbers', selectEl(opts(E.NEGATIVES), s.negative || 'minus', v => { s.negative = v; changed(true) }))
+        const symRow = () => {
+            const known = CURRENCY_SYMBOLS.some(o => o[0] === (s.symbol === undefined ? 'RM' : s.symbol))
+            const other = textEl(known ? '' : s.symbol, live(v => { s.symbol = v }), { style: 'width:70px', placeholder: 'other' })
+            return frow('Symbol', selectEl(CURRENCY_SYMBOLS, known ? (s.symbol === undefined ? 'RM' : s.symbol) : '', v => { s.symbol = v; changed(true) }), other)
+        }
+        let opt = []
+        switch (cat) {
+            case 'number': opt = [decRow(), frow('', checkEl('Use 1,000 separator (,)', s.thousands !== false, v => { s.thousands = v; changed(true) })), negRow()]; break
+            case 'currency': opt = [decRow(), symRow(), negRow()]; break
+            case 'accounting': opt = [decRow(), symRow()]; break
+            case 'percent': case 'scientific': opt = [decRow()]; break
+            case 'date':
+                opt = [frow('Type', selectEl(E.DATE_FORMATS.map(f => [f, E.formatSample(45657.75, f) + '   (' + f + ')']), s.code || E.DATE_FORMATS[0], v => { s.code = v; changed(true) })),
+                    frow('Text dates are typed as', selectEl([['dmy', 'Day / month / year (31/12/2024)'], ['mdy', 'Month / day / year (12/31/2024)']], s.dateOrder === 'mdy' ? 'mdy' : 'dmy', v => { s.dateOrder = v; changed(true) }))]
+                break
+            case 'time': opt = [frow('Type', selectEl(E.TIME_FORMATS.map(f => [f, E.formatSample(0.5625 + 15 / 86400, f) + '   (' + f + ')']), s.code || E.TIME_FORMATS[0], v => { s.code = v; changed(true) }))]; break
+            case 'fraction': opt = [frow('Type', selectEl(opts(E.FRACTION_FORMATS), E.FRACTION_FORMATS[s.code] ? s.code : '# ?/?', v => { s.code = v; changed(true) }))]; break
+            case 'special': opt = [frow('Number of digits', textEl(s.digits === undefined ? 5 : s.digits, live(v => { s.digits = v }), { style: 'width:60px', type: 'number', min: '1', max: '20' }))]; break
+            case 'custom': {
+                const box = textEl(s.custom, live(v => { s.custom = v }), { style: 'width:260px', placeholder: '#,##0.00' })
+                opt = [frow('Format code', box),
+                    frowTop('Common codes', h('div', { class: 'chips' }, CUSTOM_PICKS.map(c => h('span', { class: 'chip', text: c, onclick: () => { s.custom = c; changed(true) } }))))]
+                break
+            }
+        }
+        const cats = h('div', { class: 'nf-cats' }, Object.keys(E.NUM_CATS).map(k =>
+            h('button', { class: 'nf-cat' + (k === cat ? ' on' : ''), 'data-cat': k, text: E.NUM_CATS[k], onclick: () => { s.category = k; if (k !== 'date' && k !== 'time') s.code = k === 'fraction' ? s.code : ''; if ((k === 'date' || k === 'time') && (k === 'date' ? E.DATE_FORMATS : E.TIME_FORMATS).indexOf(s.code) < 0) s.code = ''; changed(true) } })))
+        refresh()
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Sets how the numbers in the ticked columns look on the output sheet, like the Number tab of Format Cells in WPS. The values stay the same (except Text, which turns them into text).' }),
+            frowTop('Columns', colsList(s)),
+            h('div', { class: 'nf' }, cats,
+                h('div', { class: 'nf-right' },
+                    h('div', { class: 'nf-title', text: 'Sample' }), sampleBox,
+                    h('div', { class: 'help', text: E.NUM_CAT_HELP[cat] }),
+                    opt,
+                    h('div', { class: 'help' }, 'Format code: ', codeBox))))
+    }
+
     function formIndex(s) {
         return h('div', null,
             h('p', { class: 'intro', text: 'Adds a column with numbers 1, 2, 3, … (row numbers).' }),
@@ -858,7 +935,17 @@
             r.forEach((v, j) => {
                 let cls = '', txt
                 if (E.isBlank(v)) { cls = 'null'; txt = 'null' }
-                else if (typeof v === 'number') { cls = 'n'; txt = looksDate(t.formats[j]) ? serialToDate(v) : String(Math.round(v * 1e10) / 1e10) }
+                else if (typeof v === 'number') {
+                    cls = 'n'
+                    txt = looksDate(t.formats[j]) ? serialToDate(v) : String(Math.round(v * 1e10) / 1e10)
+                    const f = t.formats[j]
+                    if (f && !/^general$/i.test(f)) { // show it the way the number format will show it
+                        try {
+                            const ft = E.formatSample(v, f)
+                            if (/ \(red\)$/.test(ft)) { cls += ' red'; txt = ft.slice(0, -6) } else txt = ft
+                        } catch (e) { /* keep the plain value */ }
+                    }
+                }
                 else if (typeof v === 'boolean') txt = v ? 'TRUE' : 'FALSE'
                 else txt = String(v)
                 tr.appendChild(h('td', { class: cls, text: txt, title: txt }))

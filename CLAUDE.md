@@ -1,7 +1,7 @@
 # Power Query Lite for WPS – notes for Claude
 
 A WPS Spreadsheets **JS add-in** (wpsjs, plain JS, no framework, no bundling) that works like Excel Power Query.
-User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.4.2**.
+User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.5.0**.
 
 ## How the user likes to work
 - Use **simple English**.
@@ -12,7 +12,8 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.4.2**.
 - `js/engine.js` – all steps, pure logic, no WPS calls (testable in Node). Table = `{columns, rows, formats}`.
   Steps: append, merge (6 join kinds), custom (formula), rowcalc (sum across columns), pivot (+ addTotal), unpivot,
   promote, demote, skiptop, select, rename, filter, sort, dedupe; v1.3.0 transform steps: groupby, replace, fill, split,
-  combine (merge columns), text, changetype, extract, math, removecols, removeblank, keeprows, transpose, index.
+  combine (merge columns), text, changetype, extract, math, removecols, removeblank, keeprows, transpose, index;
+  v1.5.0: numformat ("Format cells": number formats, `numFormatCode` + `formatSample` for the sample box and the preview).
   To add a step: STEP_LABELS + stepSummary + newStep + applyStep in engine.js; STEP_HELP + MENU_GROUPS + a form in editor.js.
   `runSteps(..., {liveTail:true})` keeps formula steps at the END as live sheet formulas; formula steps elsewhere are calculated on a hidden scratch sheet.
 - `js/wpsio.js` – WPS object model: read sources (skips empty rows above the header), write output, evaluate formulas

@@ -101,6 +101,7 @@
 .grid th { position: sticky; top: 0; background: #eef1f4; text-align: left; font-weight: 600; z-index: 1; }
 .grid th.new { background: var(--accent-soft); color: var(--accent); }
 .grid td.n { text-align: right; font-variant-numeric: tabular-nums; }
+.grid td.red { color: var(--danger); }
 .grid td.null { color: #b3b9c0; font-style: italic; }
 .grid .rn { color: var(--muted); background: #f8f9fa; text-align: right; position: sticky; left: 0; }
 .grid th.rn { z-index: 2; }
@@ -150,3 +151,15 @@
 .kind .d { color: var(--muted); font-size: 12px; }
 .dlg-actions { justify-content: flex-end; margin-top: 12px; }
 .dlg .frow.off { opacity: .4; pointer-events: none; }
+
+/* Format cells step */
+.nf { display: flex; gap: 14px; align-items: flex-start; margin-top: 8px; }
+.nf-cats { display: flex; flex-direction: column; width: 170px; flex: 0 0 170px; border: 1px solid var(--line); border-radius: 6px; padding: 4px; background: #fff; }
+.nf-cat { text-align: left; border: none; padding: 4px 8px; border-radius: 4px; background: none; }
+.nf-cat:hover { background: var(--bg); }
+.nf-cat.on { background: var(--blue-soft); color: var(--blue); font-weight: 600; }
+.nf-right { flex: 1 1 auto; min-width: 0; }
+.nf-right .frow > .k { width: 150px; flex-basis: 150px; }
+.nf-title { font-weight: 600; margin-bottom: 3px; }
+.nf-sample { border: 1px solid var(--line); border-radius: 4px; background: #fff; padding: 8px 10px; min-height: 20px; font-size: 14px; margin-bottom: 4px; }
+.nf-sample .red { color: var(--danger); }
