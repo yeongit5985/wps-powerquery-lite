@@ -8,7 +8,33 @@ function OnAddinLoad(ribbonUI) {
     if (typeof (window.Application.Enum) != "object") {
         window.Application.Enum = WPS_Enum
     }
+    pqWatchPivots()
     return true
+}
+
+// When fields are dragged in a PivotTable made by a query, give the value fields
+// (Sum of Qty ...) the number format of the query columns. Not every WPS version has this event.
+function pqWatchPivots() {
+    try {
+        const ev = window.Application.ApiEvent
+        if (!ev || typeof ev.AddApiEventListener !== "function") return
+        ev.AddApiEventListener("SheetPivotTableUpdate", function (a, b) {
+            try { pqFormatPivot(b && b.Name !== undefined ? b : a) } catch (e) { /* never break WPS */ }
+        })
+    } catch (e) { /* event not supported */ }
+}
+
+function pqFormatPivot(pt) {
+    if (!pt) return
+    const R = PQ.runner, IO = PQ.io
+    let wbName = ""
+    try { wbName = pqActiveWorkbookName() } catch (e) { return }
+    if (!wbName) return
+    const name = String(pt.Name)
+    R.listQueries(wbName).forEach(q => {
+        const lo = q.lastOutput
+        if (lo && lo.kind === "pivot" && lo.pivot === name && lo.formats) IO.applyPivotFormats(pt, lo.formats)
+    })
 }
 
 function pqTogglePanel(forceShow) {

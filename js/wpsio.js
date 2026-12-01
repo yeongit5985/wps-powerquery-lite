@@ -490,8 +490,45 @@
                 pt = pc.CreatePivotTable(ws.Range(cellAddr), name)
                 try { name = String(pt.Name) } catch (e) { /* ignore */ }
             }
-            return { sheet: String(ws.Name), address: cellAddr, kind: 'pivot', pivot: name, dataSheet: dataName, dataAddress: d.address }
+            const formats = pivotFormats(table, live)
+            applyPivotFormats(pt, formats)
+            return { sheet: String(ws.Name), address: cellAddr, kind: 'pivot', pivot: name, dataSheet: dataName, dataAddress: d.address, formats: formats }
         })
+    }
+
+    // Number format of each result column (only the ones that have one), for the PivotTable value fields.
+    function pivotFormats(table, live) {
+        const out = {}
+        table.columns.forEach((c, j) => { const f = table.formats[j]; if (f && !/^general$/i.test(f)) out[String(c)] = f })
+        ;(live || []).forEach(s => { if (s.format && !/^general$/i.test(s.format)) out[String(s.name).trim()] = s.format })
+        return out
+    }
+
+    const normField = s => String(s === undefined || s === null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase()
+
+    // A PivotTable does not take the number format of its source cells: give each value field
+    // (Sum of Qty, Sum of Amount ...) the format of its column. A format the user set is kept.
+    function applyPivotFormats(pt, formats) {
+        if (!pt || !formats) return 0
+        const byName = {}
+        Object.keys(formats).forEach(k => { byName[normField(k)] = formats[k] })
+        let n = 0
+        let fields = null
+        try { fields = coll(pt, 'DataFields') } catch (e) { fields = null }
+        if (!fields) return 0
+        eachItem(fields, df => {
+            let src = ''
+            try { src = df.SourceName } catch (e) { src = '' }
+            if (!src) { try { src = String(df.Name).replace(/^(sum|count|average|max|min|product)\s+of\s+/i, '') } catch (e) { src = '' } }
+            const f = byName[normField(src)]
+            if (!f) return
+            let cur = ''
+            try { cur = String(df.NumberFormat || '') } catch (e) { cur = '' }
+            if (cur && !/^general$/i.test(cur) && cur !== f) return // the user changed it: keep theirs
+            if (cur === f) return
+            try { df.NumberFormat = f; n++ } catch (e) { /* ignore */ }
+        })
+        return n
     }
 
     function uniqueDataSheet(wb, queryName) {
@@ -574,7 +611,7 @@
 
     PQ.io = {
         STORE_SHEET, SCRATCH_SHEET, app, workbook, findSheet, listSheets, listTables, listNames,
-        selectionInfo, readSource, readValues, evalFormula, writeOutput, writePivot, clearOutput, activateSheet, safeObjName, findPivot, findListObject,
+        selectionInfo, readSource, readValues, evalFormula, writeOutput, writePivot, applyPivotFormats, clearOutput, activateSheet, safeObjName, findPivot, findListObject,
         loadQueries, saveQueries, cleanSheetName, parseCell, safeValue, isInternalSheet
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.io

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.1
+- PivotTable: the value fields (Sum of Qty, Sum of Contract Amount …) now get the number format of their column in the query. Before, they showed plain numbers like 9612.6.
+  - Done on every Load / Refresh, and right after you drag a field into Values (where WPS supports that event; otherwise click Refresh once).
+  - If you change a value field's format yourself (Value Field Settings → Number Format), your format is kept.
+- Tip: to choose the format, add a **Format cells** step (or the number format of a Custom column) in the query.
+
 ## 1.5.0
 - New step **Format cells** (in "Change values"): set the number format of the ticked columns, like the Number tab of the WPS Format Cells window. Categories: General, Number (decimal places, 1,000 separator, negative numbers as -1,234.10 / red / (1,234.10)), Currency (RM, $, S$, €, £, … or your own), Accounting, Date, Time, Percentage, Fraction, Scientific, Text, Special (leading zeros, e.g. 00123) and Custom (any format code).
   - A **Sample** box shows how the first value will look.
