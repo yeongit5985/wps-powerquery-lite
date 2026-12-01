@@ -1,7 +1,7 @@
 # Power Query Lite for WPS – notes for Claude
 
 A WPS Spreadsheets **JS add-in** (wpsjs, plain JS, no framework, no bundling) that works like Excel Power Query.
-User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.5.1**.
+User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.6.0**.
 
 ## How the user likes to work
 - Use **simple English**.

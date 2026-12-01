@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0
+- **PivotTable layout** in the Load window (shown when you pick PivotTable):
+  - Whole table: Compact / Outline / Tabular form, repeat item labels or not, subtotals on / off, grand totals, blank rows.
+  - **Each field** can have its own layout (Compact = the next field goes under it in the same column; Outline; Tabular), its own "repeat item labels" and its own subtotal. So you can mix: headings (Section, BQ Description) compact above the items, and the item columns (Description, Unit, Rate) tabular.
+  - **Use "BQ report" layout** fills this in one click (Section / BQ Description compact, other fields tabular, no subtotals).
+  - "(as set in WPS)" leaves a setting alone. The layout is saved with the query and applied on every Load / Refresh, and right after you drag a field (where WPS supports it).
+
 ## 1.5.1
 - PivotTable: the value fields (Sum of Qty, Sum of Contract Amount …) now get the number format of their column in the query. Before, they showed plain numbers like 9612.6.
   - Done on every Load / Refresh, and right after you drag a field into Values (where WPS supports that event; otherwise click Refresh once).
