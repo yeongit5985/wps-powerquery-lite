@@ -11,7 +11,7 @@ const init = mock + `
   const app = PQMock.createApp(); const wb = PQMock.demoBook(app);
   window.Application = app;
   app.Selection = wb.Worksheets.Item('Sales').Range('A1:E6');
-  app.PluginStorage.setItem('pq_edit', sessionStorage.getItem('pq_edit_override') || JSON.stringify({ workbook: 'Demo.xlsx', query: '', source: { type: 'range', sheet: 'Sales', address: 'A1:E6' } }));
+  app.PluginStorage.setItem('pq_edit', (location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : '') || JSON.stringify({ workbook: 'Demo.xlsx', query: '', source: { type: 'range', sheet: 'Sales', address: 'A1:E6' } }));
   window.close = function(){ window.__closed = true };
 })();`
 
@@ -22,9 +22,24 @@ const init = mock + `
     page.on('pageerror', e => errors.push(e.message))
     page.on('dialog', d => d.accept())
     await page.addInitScript(init)
-    await page.goto('file://' + path.join(root, 'ui', 'editor.html'))
+    const editorUrl = 'file://' + path.join(root, 'ui', 'editor.html')
+    // a new editor page for a source (the source goes in the #hash, read by the fake WPS above)
+    const openEditor = async src => {
+        await page.goto('about:blank')
+        await page.goto(editorUrl + '#' + encodeURIComponent(JSON.stringify({ workbook: 'Demo.xlsx', query: '', source: src })))
+    }
+    await page.goto(editorUrl)
     await page.waitForSelector('#steps li')
-    const add = async label => { await page.click('#btnAdd'); await page.click(`#addMenu button:has-text("${label}")`); await page.waitForTimeout(50) }
+    // groups in the add-step menu start closed: search by name and press Enter
+    const add = async label => { await page.click('#btnAdd'); await page.fill('#addMenu .msearch', label); await page.press('#addMenu .msearch', 'Enter'); await page.waitForTimeout(50) }
+    // or open the item's group, then click it
+    const openGroupOf = async ty => page.evaluate(t => {
+        const b = document.querySelector('#addMenu button[data-type="' + t + '"]')
+        if (!b.classList.contains('hidden')) return
+        let e = b.previousElementSibling
+        while (e && !e.classList.contains('mg')) e = e.previousElementSibling
+        e.click()
+    }, ty)
 
     // 1. merge with Products
     await add('Merge (join)')
@@ -55,8 +70,8 @@ const init = mock + `
     console.log('output:', JSON.stringify(out))
 
     // 4. pivot + unpivot in a second query, shown on screen
-    await page.evaluate(() => sessionStorage.setItem('pq_edit_override', JSON.stringify({ workbook: 'Demo.xlsx', query: '', source: { type: 'name', name: 'rngBudget' } })))
-    await page.reload()
+    await page.waitForFunction(() => window.__closed === true, null, { timeout: 5000 }) // let Save & Load finish first
+    await openEditor({ type: 'name', name: 'rngBudget' })
     await page.waitForSelector('#steps li')
     await add('Unpivot columns')
     await page.locator('#form .checklist input[type=checkbox]').nth(0).check()
@@ -75,7 +90,7 @@ const init = mock + `
     await page.click('#steps li >> nth=0')
     await page.click('#btnAdd')
     await page.screenshot({ path: path.join(shots, 'editor-menu.png') })
-    await page.click('#addMenu button:has-text("Use headers as first row")')
+    await page.fill('#addMenu .msearch', 'headers as first'); await page.press('#addMenu .msearch', 'Enter')
     await page.waitForTimeout(100)
     console.log('demote head:', (await page.$$eval('.grid thead th', ths => ths.map(t => t.textContent))).join(','))
     await add('Use first row as headers')
@@ -86,14 +101,14 @@ const init = mock + `
     await page.screenshot({ path: path.join(shots, 'editor-append.png') })
 
     // 5b. every new transform step: the form opens without page errors
-    await page.evaluate(() => sessionStorage.setItem('pq_edit_override', JSON.stringify({ workbook: 'Demo.xlsx', query: '', source: { type: 'range', sheet: 'Sales', address: '' } })))
-    await page.reload()
+    await openEditor({ type: 'range', sheet: 'Sales', address: '' })
     await page.waitForSelector('#steps li')
     const newTypes = ['groupby', 'replace', 'fill', 'split', 'combine', 'text', 'changetype', 'extract', 'math', 'removecols', 'removeblank', 'keeprows', 'transpose', 'index']
     const formTitles = []
     for (const ty of newTypes) {
         await page.click('#steps li >> nth=0')
         await page.click('#btnAdd')
+        await openGroupOf(ty)
         await page.click(`#addMenu button[data-type="${ty}"]`)
         await page.waitForTimeout(30)
         formTitles.push(await page.textContent('#form h2'))
@@ -103,7 +118,7 @@ const init = mock + `
     console.log('new step forms:', formTitles.join(' | '))
 
     // 5c. group by Region, Sum of Qty + Count rows
-    await page.click('#btnAdd'); await page.click('#addMenu button[data-type="groupby"]'); await page.waitForTimeout(50)
+    await page.click('#btnAdd'); await openGroupOf('groupby'); await page.click('#addMenu button[data-type="groupby"]'); await page.waitForTimeout(50)
     await page.locator('#form .checklist .ci:has-text("Region") input').check()
     await page.waitForTimeout(50)
     await page.locator('#form table.keys select').nth(1).selectOption('Qty')
@@ -117,7 +132,7 @@ const init = mock + `
 
     // 5d. split ProductID after the first 1 character, then change the number part to a number
     await page.click('#steps li >> nth=0')
-    await page.click('#btnAdd'); await page.click('#addMenu button[data-type="split"]'); await page.waitForTimeout(50)
+    await page.click('#btnAdd'); await openGroupOf('split'); await page.click('#addMenu button[data-type="split"]'); await page.waitForTimeout(50)
     await page.locator('#form select').nth(0).selectOption('ProductID')
     await page.locator('#form select').nth(1).selectOption('chars')
     await page.waitForTimeout(50)
@@ -148,9 +163,30 @@ const init = mock + `
     console.log('after reload:', kept)
     if (kept.indexOf('side-collapsed') < 0 || kept.indexOf('form-collapsed') < 0) errors.push('collapse state not remembered')
     await page.click('#btnSideOpen')
-    await page.click('#btnAdd'); await page.click('#addMenu button[data-type="index"]'); await page.waitForTimeout(50)
+    await page.click('#btnAdd'); await openGroupOf('index'); await page.click('#addMenu button[data-type="index"]'); await page.waitForTimeout(50)
     if (await page.evaluate(() => document.querySelector('.app').classList.contains('form-collapsed'))) errors.push('adding a step did not show the settings')
     await page.screenshot({ path: path.join(shots, 'editor-expanded.png') })
+
+    // 5f. menu groups: closed by default, open on click, remembered; search shows matches from all groups
+    await page.evaluate(() => { for (let i = 0; i < 5; i++) localStorage.removeItem('pq_menuOpen' + i) })
+    await page.reload(); await page.waitForSelector('#steps li', { state: 'attached' })
+    await page.click('#btnAdd')
+    const visItems = () => page.$$eval('#addMenu button.mi', bs => bs.filter(b => b.offsetParent !== null).length)
+    const closedCount = await visItems()
+    await page.screenshot({ path: path.join(shots, 'editor-menu-closed.png') })
+    await page.click('#addMenu button.mg[data-group="2"]')
+    const rowsOpen = await visItems()
+    await page.screenshot({ path: path.join(shots, 'editor-menu-rows-open.png') })
+    await page.fill('#addMenu .msearch', 'date')
+    const found = await page.$$eval('#addMenu button.mi', bs => bs.filter(b => b.offsetParent !== null).map(b => b.dataset.type))
+    await page.screenshot({ path: path.join(shots, 'editor-menu-search.png') })
+    await page.fill('#addMenu .msearch', '')
+    await page.mouse.click(1150, 740)
+    await page.click('#btnAdd')
+    const reopened = await visItems()
+    console.log('menu items visible: closed', closedCount, '| Rows open', rowsOpen, '| search "date":', found.join(','), '| reopened', reopened)
+    if (closedCount !== 0 || rowsOpen !== 7 || reopened !== 7 || found.indexOf('changetype') < 0) errors.push('menu groups do not open / close as expected')
+    await page.mouse.click(1150, 740)
 
     // 6. panel with the saved query
     const p2 = await browser.newPage({ viewport: { width: 340, height: 600 } })

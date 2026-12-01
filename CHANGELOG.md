@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.3.2
+- "+ Add step" menu: the groups (Combine tables, Table shape, Rows, Columns, Change values) open and close with a click, and start closed, so the menu is short. The editor remembers which groups you opened.
+- New search box at the top of the menu: type part of a name (e.g. "split", "sum", "date") to see matching steps from all groups; Enter adds the first one, Esc closes the menu.
 - New `install\update-windows.bat`: with a `git clone` of this project, one double-click gets the latest version, closes WPS (asks first) and installs it.
 
 ## 1.3.1
