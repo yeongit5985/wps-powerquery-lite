@@ -18,6 +18,7 @@
     const STEP_HELP = {
         append: 'Stack other tables under this one',
         merge: 'Join another table by key columns',
+        compare: 'Show what changed between two versions', window: 'Running total, rank, % of total, change…', validate: 'Find mistakes with rules (no formulas)', cleannames: 'Tidy all column names in one go',
         custom: 'New column from a formula',
         pivot: 'Column values become new columns',
         unpivot: 'Columns become rows',
@@ -55,6 +56,11 @@
         ['Columns', ['select', 'removecols', 'rename', 'split', 'combine', 'conditional', 'custom', 'rowcalc', 'index']],
         ['Change values', ['replace', 'text', 'changetype', 'numformat', 'extract', 'math']]
     ]
+    // 2.1 steps: [step, its group, the step it comes after]
+    ;[['compare', 'Combine tables', 'merge'], ['validate', 'Rows', 'errors'], ['cleannames', 'Columns', 'rename'], ['window', 'Columns', 'index']].forEach(p => {
+        const g = MENU_GROUPS.filter(x => x[0] === p[1])[0] || MENU_GROUPS[MENU_GROUPS.length - 1]
+        g[1].splice(g[1].indexOf(p[2]) >= 0 ? g[1].indexOf(p[2]) + 1 : g[1].length, 0, p[0])
+    })
 
     // ---------- tiny DOM helpers ----------
 
@@ -442,6 +448,7 @@
         f.appendChild(title)
         const fn = {
             append: formAppend, merge: formMerge, custom: formCustom, select: formSelect, rename: formRename,
+            compare: formCompare, window: formWindow, validate: formValidate, cleannames: formCleanNames,
             filter: formFilter, sort: formSort, dedupe: formDedupe, pivot: formPivot, unpivot: formUnpivot,
             promote: formPromote, demote: formDemote, skiptop: formSkipTop, rowcalc: formRowCalc,
             groupby: formGroupBy, replace: formReplace, fill: formFill, split: formSplit, combine: formCombine,
@@ -718,20 +725,185 @@
             frow('New name', textEl(s.to, v => { s.to = v; changed(false) }, { style: 'width:220px' })))
     }
 
+    // 1234567 -> "1,234,567"
+    function nf(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',') }
+
+    // A cell value as the preview shows it (dates as dates, numbers in their number format)
+    function valueLabel(v, fmt) {
+        if (E.isBlank(v)) return '(blank)'
+        if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
+        if (typeof v === 'number') {
+            if (fmt && !/^general$/i.test(fmt)) { try { return E.formatSample(v, fmt).replace(/ \(red\)$/, '') } catch (e) { /* plain below */ } }
+            return E.textOf(v, fmt)
+        }
+        return String(v)
+    }
+
+    // Parts of a form that show numbers from the step's RESULT (count lines) are drawn again after the preview was calculated.
+    function liveBox(draw) {
+        const box = h('div', { class: 'live' })
+        box.pqDraw = () => { box.innerHTML = ''; add(box, draw()) }
+        box.pqDraw()
+        return box
+    }
+    // For typing and ticking inside a long list: the preview is calculated a moment later and the count lines follow.
+    // The form itself is not rebuilt, so the cursor and the scroll position stay where they are.
+    function typed() {
+        changed(false)
+        clearTimeout(S.liveTimer)
+        S.liveTimer = setTimeout(() => {
+            Array.prototype.forEach.call(document.querySelectorAll('#form .live'), b => { if (b.pqDraw) b.pqDraw() })
+        }, 520)
+    }
+    function resultInfo() { return S.res ? E.stepInfo(S.res.snapshots[S.sel]) : null }
+
+    // "Filter…" in the column menu: a tick list with every value ticked, so nothing changes until a value is unticked
+    const TICK_MAX = 1000
+    function filterStart(col) {
+        const t = S.res ? S.res.snapshots[S.sel] : null
+        const d = t ? E.distinctValues(t, col) : { values: [], total: 0 }
+        // too many different values for a list: start with a text search that keeps every row
+        if (!d.total || d.total > TICK_MAX) return { column: col, op: 'contains', value: '' }
+        return { column: col, op: 'in', values: d.values.map(x => x.value) }
+    }
+
+    // Excel-like tick list of the values of a column (for "is one of" / "is not one of"). Ticks change s.values.
+    function valueTicks(s, t, col) {
+        const fmt = t.formats[E.findColumn(t.columns, col)]
+        const all = E.distinctValues(t, col).values
+        const inData = {}
+        all.forEach(x => { inData[E.listKey(x.value)] = true })
+        // ticked values that are not in the data now stay in the list
+        ;(s.values || []).forEach(v => { const k = E.listKey(v); if (!inData[k]) { inData[k] = true; all.push({ value: v, count: 0 }) } })
+        const picked = {}
+        ;(s.values || []).forEach(v => { picked[E.listKey(v)] = true })
+        const box = h('div', { class: 'checklist vlist' })
+        const search = h('input', { type: 'text', class: 'vsearch', placeholder: 'Search ' + nf(all.length) + ' values…', spellcheck: 'false' })
+        const note = h('div', { class: 'help' }), sum = h('span', { class: 'muted vsum' })
+        let hits = all
+        const save = () => {
+            s.values = all.filter(x => picked[E.listKey(x.value)]).map(x => x.value)
+            sum.textContent = nf(s.values.length) + ' of ' + nf(all.length) + ' ticked'
+            typed()
+        }
+        const draw = () => {
+            const q = search.value.trim().toLowerCase()
+            hits = q ? all.filter(x => valueLabel(x.value, fmt).toLowerCase().indexOf(q) >= 0) : all
+            box.innerHTML = ''
+            hits.slice(0, TICK_MAX).forEach(x => {
+                const k = E.listKey(x.value), lbl = valueLabel(x.value, fmt)
+                const cb = h('input', { type: 'checkbox', checked: !!picked[k] })
+                cb.addEventListener('change', () => { picked[k] = cb.checked; save() })
+                box.appendChild(h('label', { class: 'ci' }, cb, h('span', { class: 'nm' + (E.isBlank(x.value) ? ' muted' : ''), text: lbl, title: lbl }),
+                    h('span', { class: 'cnt', text: x.count ? nf(x.count) : 'not in the data now' })))
+            })
+            if (!hits.length) box.appendChild(h('div', { class: 'muted', text: all.length ? 'No value matches the search.' : 'The column has no rows.' }))
+            note.textContent = hits.length > TICK_MAX ? 'Showing the first ' + nf(TICK_MAX) + ' of ' + nf(hits.length) + ' values. Type in the search box to find the others.' : ''
+        }
+        const setAll = on => { hits.forEach(x => { picked[E.listKey(x.value)] = on }); draw(); save() }
+        search.addEventListener('input', draw)
+        draw()
+        sum.textContent = nf((s.values || []).length) + ' of ' + nf(all.length) + ' ticked'
+        return h('div', { class: 'vticks' }, search, box,
+            h('div', { class: 'row small' },
+                h('button', { class: 'link', text: 'All', title: 'Tick every value (while you search: every value found)', onclick: () => setAll(true) }),
+                h('button', { class: 'link', text: 'None', title: 'Untick every value (while you search: every value found)', onclick: () => setAll(false) }),
+                h('span', { class: 'grow' }), sum),
+            note)
+    }
+
     function formFilter(s) {
-        const noValue = s.op === 'blank' || s.op === 'notblank'
+        const t = inputTable(), cols = columnsBefore()
+        const any = s.column === '*'
+        const ci = t && !any ? E.findColumn(t.columns, s.column) : -1
+        const isDate = ci >= 0 && E.looksDateFormat(t.formats[ci])
+        const ANY_OPS = ['contains', 'notcontains', 'begins', 'notbegins', 'ends', 'notends', 'eq', 'ne']
+        const allOps = opts(E.FILTER_OPS_ALL)
+        const opList = any ? allOps.filter(o => ANY_OPS.indexOf(o[0]) >= 0) : allOps
+        const isList = o => o === 'in' || o === 'notin'
+        const hint = isDate ? '31/12/2024' : 'value'
+        // every value of the column (the list for "is one of" starts with all ticked: no row is removed yet)
+        const everyValue = () => {
+            const d = ci >= 0 ? E.distinctValues(t, s.column) : { values: [], total: 0 }
+            return d.total > TICK_MAX ? [] : d.values.map(x => x.value)
+        }
+        const setOp = v => {
+            const was = s.op
+            s.op = v
+            if (isList(v)) {
+                if (isList(was) && was !== v) { // "is one of" <-> "is not one of": the ticks turn around, the result stays the same
+                    const on = {}
+                    ;(s.values || []).forEach(x => { on[E.listKey(x)] = true })
+                    s.values = everyValue().filter(x => !on[E.listKey(x)])
+                } else if (!Array.isArray(s.values)) s.values = v === 'in' ? everyValue() : []
+            }
+            changed(true)
+        }
+        // the boxes for one condition (the first one, or one under "More conditions")
+        const valueBoxes = c => {
+            const o = c.op || 'eq'
+            if (o === 'blank' || o === 'notblank' || isList(o)) return null
+            if (o === 'between') return [textEl(c.value, v => { c.value = v; typed() }, { class: 'w-val', placeholder: isDate ? '01/01/2024' : 'from' }),
+                h('span', { class: 'muted', text: 'and' }), textEl(c.value2, v => { c.value2 = v; typed() }, { class: 'w-val', placeholder: isDate ? '31/12/2024' : 'to' })]
+            return textEl(c.value, v => { c.value = v; typed() }, { class: 'w-val2', placeholder: hint })
+        }
+        const op = s.op || 'eq'
+        let listPart = null
+        if (isList(op)) {
+            if (ci < 0) listPart = h('span', { class: 'muted', text: 'Pick a column first.' })
+            else listPart = h('div', null, valueTicks(s, t, s.column),
+                h('div', { class: 'help', text: op === 'in' ?
+                    'Rows with a ticked value are kept. Untick the values you do not want. A new value that comes into the data later is not ticked, so it is removed: to keep new values, use "is not one of" and tick only what must go.' :
+                    'Rows with a ticked value are removed. A new value that comes into the data later is kept.' }))
+        }
+        const mainBoxes = valueBoxes(s)
+        const more = Array.isArray(s.more) ? s.more : []
+        const moreOps = opList.filter(o => !isList(o[0]))
+        const moreBox = h('div', { class: 'rules' })
+        more.forEach((m, i) => {
+            const mBoxes = valueBoxes(m)
+            moreBox.appendChild(h('div', { class: 'rule' },
+                h('div', { class: 'row' },
+                    selectEl([['and', 'And'], ['or', 'Or']], m.join === 'or' ? 'or' : 'and', v => { m.join = v; changed(true) }),
+                    selectEl(moreOps, m.op || 'eq', v => { m.op = v; changed(true) }),
+                    h('span', { class: 'grow' }),
+                    h('button', { class: 'icon danger', text: '✕', title: 'Remove this condition', onclick: () => { s.more.splice(i, 1); if (!s.more.length) delete s.more; changed(true) } })),
+                mBoxes ? h('div', { class: 'row' }, mBoxes) : null))
+        })
         return h('div', null,
-            h('p', { class: 'intro', text: 'Keeps only the rows that match. Text matching ignores upper / lower case. For dates type yyyy-mm-dd.' }),
-            frow('Column', selectEl(columnsBefore(), s.column, v => { s.column = v; changed(true) }, '(pick a column)')),
-            frow('Condition', selectEl(Object.keys(E.FILTER_OPS).map(k => [k, E.FILTER_OPS[k]]), s.op, v => { s.op = v; changed(true) })),
-            noValue ? null : frow('Value', textEl(s.value, v => { s.value = v; changed(false) }, { style: 'width:220px' })))
+            h('p', { class: 'intro', text: 'Keeps only the rows that match. Upper / lower case does not matter. Choose "is one of" to tick values in a list, like the filter in Excel. On a date column type the date as 31/12/2024. Example: Unit is one of M2, M3 – and Qty is greater than 0.' }),
+            frow('Column', selectEl([['*', '(any column)']].concat(cols.map(c => [c, c])), s.column, v => {
+                s.column = v
+                if (v === '*' && ANY_OPS.indexOf(s.op) < 0) s.op = 'contains'
+                if (isList(s.op)) delete s.values // the ticks belonged to the other column
+                changed(true)
+            }, '(pick a column)')),
+            frow('Condition', selectEl(opList, op, setOp)),
+            isList(op) ? frowTop(op === 'in' ? 'Keep rows with these values' : 'Remove rows with these values', listPart) :
+                (mainBoxes ? frow(op === 'between' ? 'Values (both are included)' : 'Value', mainBoxes) : null),
+            any ? h('div', { class: 'help', text: 'Any column: the row is kept when the text is found in at least one column. With a "does not…" condition, no column may have it.' }) : null,
+            frowTop('More conditions', h('div', null, more.length ? moreBox : null,
+                h('button', { class: 'link', text: '+ Add a condition (And / Or)', onclick: () => { s.more = more.concat([{ join: 'and', op: any ? 'contains' : 'eq', value: '' }]); changed(true) } }),
+                more.length > 1 ? h('div', { class: 'help', text: 'The conditions are joined from the top: (first And / Or second) And / Or third.' }) : null)))
     }
 
     function formSort(s) {
+        const cols = columnsBefore()
+        const levels = [s].concat(Array.isArray(s.more) ? s.more : [])
+        const order = [['asc', 'A → Z, 1 → 9'], ['desc', 'Z → A, 9 → 1']]
+        const tbl = h('table', { class: 'keys levels' })
+        levels.forEach((l, i) => {
+            tbl.appendChild(h('tr', null,
+                h('td', { class: 'muted small lv', text: i ? 'then by' : 'Sort by' }),
+                h('td', null, selectEl(cols, l.column || '', v => { l.column = v; changed(true) }, '(pick a column)')),
+                h('td', null, selectEl(order, l.desc ? 'desc' : 'asc', v => { l.desc = v === 'desc'; changed(true) })),
+                h('td', null, i ? h('button', { class: 'icon danger', text: '✕', title: 'Remove this level', onclick: () => { s.more.splice(i - 1, 1); if (!s.more.length) delete s.more; changed(true) } }) : null)))
+        })
         return h('div', null,
-            h('p', { class: 'intro', text: 'For more than one sort level, add one Sort step per column: the LAST sort step is the main order.' }),
-            frow('Column', selectEl(columnsBefore(), s.column, v => { s.column = v; changed(true) }, '(pick a column)')),
-            frow('Order', selectEl([['asc', 'A to Z / smallest first'], ['desc', 'Z to A / largest first']], s.desc ? 'desc' : 'asc', v => { s.desc = v === 'desc'; changed(true) })))
+            h('p', { class: 'intro', text: 'Sorts the rows. Add a level to sort by more columns in the same step: rows that are equal in the first column are put in order by the next one. Example: Section A → Z, then Amount largest first.' }),
+            tbl,
+            h('button', { class: 'link', text: '+ Add level', onclick: () => { s.more = (Array.isArray(s.more) ? s.more : []).concat([{ column: '', desc: false }]); changed(true) } }),
+            h('div', { class: 'help', text: 'Numbers come first (smallest to largest), then text (A to Z), then TRUE / FALSE. Blank cells are always last. Rows that are equal keep the order they had.' }))
     }
 
     function formDedupe(s) {
@@ -1149,6 +1321,253 @@
             frow('Position', selectEl([['first', 'First column'], ['last', 'Last column']], s.position === 'last' ? 'last' : 'first', v => { s.position = v; changed(true) })))
     }
 
+    // ---------- 2.1 forms: compare, running total / rank, check rules, clean column names ----------
+
+    function formCompare(s) {
+        const fresh = S.guessKeys === s
+        if (!s.source) {
+            // the second table: start with another sheet than the one this query reads
+            const sheets = IO.listSheets(wb()), mine = S.query.source && S.query.source.type === 'range' ? S.query.source.sheet : ''
+            s.source = { type: 'range', sheet: sheets.filter(n => n !== mine)[0] || sheets[0] || '', address: '' }
+        }
+        if (!Array.isArray(s.leftKeys)) s.leftKeys = ['']
+        if (!Array.isArray(s.rightKeys)) s.rightKeys = ['']
+        const leftCols = columnsBefore()
+        const r = tryResolve(s.source)
+        const rightCols = r.table ? r.table.columns : []
+        // right after the step was added or the second table changed: guess the key columns ("Item No" = "item_no")
+        // (not after Undo, so Undo is not undone again)
+        if (fresh && leftCols.length) {
+            S.guessKeys = null
+            if (rightCols.length) {
+                if (!s.leftKeys.some(Boolean) && !s.rightKeys.some(Boolean)) {
+                    const g = E.suggestJoinKeys(leftCols, rightCols)
+                    if (g) { s.leftKeys = [g.left]; s.rightKeys = [g.right]; S.autoKeys = s }
+                } else s.leftKeys.forEach((k, i) => { // keys picked by hand: find the same column in the new second table
+                    if (!k || s.rightKeys[i]) return
+                    const m = E.matchColumns(rightCols, [k], 'smart')[0]
+                    if (m.to !== null) s.rightKeys[i] = m.to
+                })
+            }
+            setTimeout(() => changed(true), 0) // the second table was filled in above: calculate again
+        }
+        const keys = h('table', { class: 'keys' })
+        keys.appendChild(h('tr', null, h('td', { class: 'muted small', text: 'This table' }), h('td'), h('td', { class: 'muted small', text: 'Second table' })))
+        const n = Math.max(s.leftKeys.length, s.rightKeys.length, 1)
+        for (let i = 0; i < n; i++) {
+            keys.appendChild(h('tr', null,
+                h('td', null, selectEl(leftCols, s.leftKeys[i] || '', v => {
+                    s.leftKeys[i] = v
+                    if (!s.rightKeys[i]) { // helpful default: the same name in the second table
+                        const m = E.matchColumns(rightCols, [v], 'smart')[0]
+                        if (m.to !== null) s.rightKeys[i] = m.to
+                    }
+                    changed(true)
+                }, '(column)')),
+                h('td', { text: '=' }),
+                h('td', null, selectEl(rightCols, s.rightKeys[i] || '', v => { s.rightKeys[i] = v; changed(true) }, '(column)')),
+                h('td', null, n > 1 ? h('button', { class: 'icon danger', text: '✕', title: 'Remove this key', onclick: () => { s.leftKeys.splice(i, 1); s.rightKeys.splice(i, 1); changed(true) } }) : null)))
+        }
+        const keyBox = h('div', null, keys,
+            h('button', { class: 'link', text: '+ Add another key column', onclick: () => { s.leftKeys.push(''); s.rightKeys.push(''); changed(true) } }),
+            h('div', { class: 'help', text: 'The key says which rows are the same item in both tables, for example Item. Use two keys (Section and Item) when an item number is used again in another section.' }))
+
+        let colsPart = h('span', { class: 'muted', text: 'Pick the second table first.' })
+        if (r.table) {
+            const pairs = E.comparePairs(leftCols, rightCols, s.leftKeys, s.rightKeys)
+            const can = pairs.filter(p => p.other !== null).map(p => p.column)
+            const chosen = Array.isArray(s.columns) ? s.columns.filter(c => can.indexOf(c) >= 0) : can
+            const alike = pairs.filter(p => p.other !== null && p.column !== p.other)
+            const lone = pairs.filter(p => p.other === null).map(p => p.column)
+            const taken = pairs.map(p => p.other).concat(s.rightKeys)
+            const extra = rightCols.filter(c => taken.indexOf(c) < 0)
+            const one = x => String(x).replace(/\s+/g, ' ')
+            colsPart = h('div', null,
+                // all ticked = "all columns that are in both tables", also columns that come later
+                checkList(can, chosen, next => { s.columns = next.length === can.length ? null : next; changed(true) }),
+                alike.length ? h('div', { class: 'help', text: 'Other name in the second table: ' + alike.map(p => one(p.column) + ' = ' + one(p.other)).join(', ') + '.' }) : null,
+                lone.length ? h('div', { class: 'help', text: 'Not in the second table, so not compared: ' + lone.map(one).join(', ') + '.' }) : null,
+                extra.length ? h('div', { class: 'help', text: 'Only in the second table, so left out: ' + extra.map(one).join(', ') + '.' }) : null)
+        }
+        const counts = liveBox(() => {
+            const info = resultInfo()
+            if (!info || info.changed === undefined) return null
+            return [h('div', { class: 'msg info countline', title: 'Counted over all rows, also the rows that are not shown' },
+                h('b', { text: nf(info.changed) }), ' changed · ', h('b', { text: nf(info.added) }), ' added · ',
+                h('b', { text: nf(info.removed) }), ' removed · ', h('b', { text: nf(info.same) }), ' same'),
+            info.dupKeys ? h('div', { class: 'msg warn', text: nf(info.dupKeys) + (info.dupKeys === 1 ? ' key is' : ' keys are') + ' used by more than one row (for example ' + info.dupExample +
+                '). Such rows are paired in order: the 1st with the 1st, the 2nd with the 2nd. Add a key column to make every key different.' }) : null]
+        })
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Compares this table with another version of it and shows what changed: rows that were added, removed or changed, with the old and the new value. Example: compare BQ revision 2 with revision 1 by Item, to see every rate, quantity and amount that is different.' }),
+            frow('Second table', sourcePicker(s.source, full => {
+                s.columns = null
+                if (full) { // another table: its key columns are found again
+                    s.rightKeys = (s.rightKeys || []).map(() => '')
+                    if (S.autoKeys === s) s.leftKeys = (s.leftKeys || []).map(() => '')
+                    S.guessKeys = s
+                }
+                changed(full)
+            })),
+            r.error ? h('div', { class: 'msg error', text: r.error }) : null,
+            frow('This table is', selectEl([['new', 'the NEW version (second table = old)'], ['old', 'the OLD version (second table = new)']], s.side === 'old' ? 'old' : 'new', v => { s.side = v; changed(true) })),
+            frowTop('Match rows by', keyBox),
+            counts,
+            frowTop('Columns to compare', colsPart),
+            frow('Count as the same', checkEl('Upper / lower case (M2 = m2)', !!s.ignoreCase, v => { s.ignoreCase = v; changed(true) }),
+                checkEl('Extra spaces', !!s.ignoreSpaces, v => { s.ignoreSpaces = v; changed(true) })),
+            frow('Number tolerance', textEl(s.tolerance === undefined ? 0.005 : s.tolerance, v => { s.tolerance = v; typed() }, { class: 'w-val' }),
+                h('span', { class: 'help', text: 'Numbers this close count as the same. Text numbers like "1,200.50" are read as numbers.' })),
+            frow('Show', selectEl([['changes', 'Only rows that are Added, Removed or Changed'], ['all', 'All rows (also the rows that are the Same)']], s.show === 'all' ? 'all' : 'changes', v => { s.show = v; changed(true) })),
+            frow('Layout', selectEl([['side', 'Columns: X (old), X (new), X (diff)'], ['text', 'One cell: old → new']], s.layout === 'text' ? 'text' : 'side', v => { s.layout = v; changed(true) })),
+            frow('Status column name', textEl(s.statusName, v => { s.statusName = v; typed() }, { placeholder: 'Status' })),
+            h('div', { class: 'help', text: 'The rows are in the order of the new table. A removed row comes after the row that was above it in the old table, so it stays in its section. "(diff)" is new minus old; a missing side counts as 0, so the column adds up to the total change.' }))
+    }
+
+    const WINDOW_EXAMPLE = {
+        runtotal: '10, 20, 5 gives 10, 30, 35. Blank cells count as 0.',
+        runcount: 'Gives 1, 2, 3… and starts again at 1 for each group.',
+        pcttotal: '10, 30, 60 gives 10%, 30%, 60%: each row as a part of the whole table.',
+        pctgroup: 'Each row as a part of the total of its own group (tick the group columns below).',
+        cumpct: '10, 30, 60 gives 10%, 40%, 100%: the running total as a part of the total.',
+        rankdesc: '50, 80, 80, 20 gives 3, 1, 1, 4. Equal values share a rank. Blank cells get no rank.',
+        rankasc: '50, 80, 80, 20 gives 2, 3, 3, 1. Equal values share a rank. Blank cells get no rank.',
+        diff: '10, 15, 12 gives blank, 5, -3.',
+        pctchange: '100, 110, 99 gives blank, 10%, -10%.',
+        prev: 'A, B, C gives blank, A, B: the value of the row above.',
+        next: 'A, B, C gives B, C, blank: the value of the row below.',
+        movavg: 'With 3 rows: the average of this row and the 2 rows above it.'
+    }
+
+    function formWindow(s) {
+        const cols = columnsBefore()
+        const op = s.op || 'runtotal'
+        const groups = (s.groupBy || []).filter(c => cols.indexOf(c) >= 0)
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Adds a column that is calculated down the rows: a running total, a rank, the % of the total, the change from the row above… It can start again for each group. Example: running total of Amount, starting again for each Section.' }),
+            frow('Calculation', selectEl(opts(E.WINDOW_OPS), op, v => { s.op = v; changed(true) })),
+            h('div', { class: 'help', text: 'Example: ' + WINDOW_EXAMPLE[op] }),
+            op === 'runcount' ? null : frow('Of column', selectEl(cols, s.column, v => { s.column = v; changed(true) }, '(pick a column)')),
+            op === 'movavg' ? frow('Number of rows', textEl(s.n === undefined ? 3 : s.n, v => { s.n = v; typed() }, { class: 'w-val' })) : null,
+            frowTop('Start again for each', h('div', null,
+                checkList(cols, groups, next => { s.groupBy = next; changed(true) }),
+                h('div', { class: 'help', text: 'Tick none to go down the whole table. Tick Section to start again in every section.' }))),
+            frow('New column name', textEl(s.name, v => { s.name = v; typed() }, { placeholder: E.windowName(s) })),
+            h('div', { class: 'help', text: 'The rows are used in the order they have now: add a Sort step before this one if needed. Numbers typed as text ("1,200.50") are read as numbers.' }))
+    }
+
+    // Small tick buttons for the columns inside a rule (they take less room than a list)
+    function chipTicks(all, chosen, onChange) {
+        const box = h('div', { class: 'chips ticks' })
+        const one = x => String(x).replace(/\s+/g, ' ')
+        all.concat(chosen.filter(c => all.indexOf(c) < 0)).forEach(c => {
+            const on = chosen.indexOf(c) >= 0, gone = all.indexOf(c) < 0
+            box.appendChild(h('button', {
+                class: 'chip' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', title: gone ? 'This column is not in the table now. Click to take it out.' : c,
+                text: (on ? '✓ ' : '') + one(c) + (gone ? ' (missing)' : ''),
+                onclick: () => onChange(on ? chosen.filter(x => x !== c) : all.filter(x => x === c || chosen.indexOf(x) >= 0))
+            }))
+        })
+        if (!box.childNodes.length) box.appendChild(h('span', { class: 'muted', text: 'No columns.' }))
+        return box
+    }
+
+    function formValidate(s) {
+        const cols = columnsBefore(), t = inputTable()
+        if (!Array.isArray(s.rules)) s.rules = []
+        const guess = re => cols.filter(c => re.test(String(c).replace(/\s+/g, ' ')))[0] || ''
+        // a new rule of a kind; it keeps the column(s) of the rule it replaces
+        const makeRule = (kind, old) => {
+            old = old || {}
+            const oldCols = Array.isArray(old.columns) ? old.columns : (old.column ? [old.column] : [])
+            switch (kind) {
+                case 'range': return { kind: kind, column: oldCols[0] || '', min: '', max: '' }
+                case 'oneof': return { kind: kind, column: oldCols[0] || '', values: [] }
+                case 'product': return { kind: kind, a: guess(/qty|quantity/i), b: guess(/rate|price/i), result: guess(/amount|amt|total/i), tolerance: 0.01 }
+                case 'sum': return { kind: kind, columns: [], result: '', tolerance: 0.01 }
+            }
+            return { kind: kind, columns: old.kind === 'sum' ? [] : oldCols }
+        }
+        const colSel = (r, key, ph) => selectEl(cols, r[key] || '', v => { r[key] = v; changed(true) }, ph || '(column)')
+        const tolRow = r => h('div', { class: 'row' }, h('span', { class: 'muted small', text: 'Allow a difference of' }),
+            textEl(r.tolerance === undefined ? 0.01 : r.tolerance, v => { r.tolerance = v; typed() }, { class: 'w-val' }))
+        const box = h('div', { class: 'rules checks' })
+        s.rules.forEach((r, i) => {
+            let body
+            switch (r.kind) {
+                case 'range':
+                    body = [colSel(r, 'column'), h('div', { class: 'row' }, h('span', { class: 'muted small', text: 'from' }),
+                        textEl(r.min, v => { r.min = v; typed() }, { class: 'w-val', placeholder: 'no limit' }), h('span', { class: 'muted small', text: 'to' }),
+                        textEl(r.max, v => { r.max = v; typed() }, { class: 'w-val', placeholder: 'no limit' }))]
+                    break
+                case 'oneof':
+                    body = [colSel(r, 'column'),
+                        textEl((r.values || []).join(', '), v => { r.values = v.split(',').map(x => x.trim()).filter(x => x !== ''); typed() },
+                            { class: 'w-full', placeholder: 'Allowed values, with commas: M2, M3, No' }),
+                        r.column && t ? h('button', { class: 'link small', text: 'Use the values that are in the column now', onclick: () => {
+                            r.values = E.distinctValues(t, r.column, 60).values.filter(x => !E.isBlank(x.value)).map(x => String(x.value).trim())
+                            changed(true)
+                        } }) : null]
+                    break
+                case 'product':
+                    body = [h('div', { class: 'row eq' }, colSel(r, 'a', '(column A)'), h('span', { text: '×' }), colSel(r, 'b', '(column B)')),
+                        h('div', { class: 'row eq' }, h('span', { text: '=' }), colSel(r, 'result', '(result column)')), tolRow(r)]
+                    break
+                case 'sum':
+                    body = [chipTicks(cols, r.columns || [], next => { r.columns = next; changed(true) }),
+                        h('div', { class: 'row eq' }, h('span', { class: 'muted small', text: 'add up to' }), colSel(r, 'result', '(result column)')), tolRow(r)]
+                    break
+                default:
+                    body = [chipTicks(cols, r.columns || [], next => { r.columns = next; changed(true) }),
+                        r.kind === 'unique' && (r.columns || []).length > 1 ? h('div', { class: 'help', text: 'The ticked columns together must not repeat.' }) : null]
+            }
+            box.appendChild(h('div', { class: 'rule' },
+                h('div', { class: 'row' }, h('b', { class: 'kw', text: String(i + 1) }),
+                    selectEl(opts(E.VALIDATE_KINDS), r.kind, v => { s.rules[i] = makeRule(v, r); changed(true) }),
+                    h('span', { class: 'grow' }),
+                    h('button', { class: 'icon danger', text: '✕', title: 'Remove this rule', onclick: () => { s.rules.splice(i, 1); changed(true) } })),
+                body))
+        })
+        const counts = liveBox(() => {
+            const info = resultInfo()
+            if (!info || info.total === undefined) return null
+            return [h('div', { class: 'msg countline ' + (info.bad ? 'warn' : 'ok'), text: info.bad ?
+                nf(info.bad) + ' of ' + nf(info.total) + (info.bad === 1 ? ' rows has a problem' : ' rows have a problem') :
+                'No problems: all ' + nf(info.total) + ' rows pass the rules' }),
+            info.samples.length ? h('div', { class: 'issues small' }, info.samples.slice(0, 3).map(x => h('div', { title: x.text }, h('b', { text: 'Row ' + nf(x.row) + ': ' }), x.text))) : null]
+        })
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Checks every row against your rules and writes what is wrong in a new column. A blank cell means the row is fine. No formulas needed. Example: Amount must be Qty × Rate, Unit must not be blank, Item must not repeat.' }),
+            counts,
+            frowTop('Rules', h('div', null, box,
+                h('button', { class: 'link', text: '+ Add a rule', onclick: () => { s.rules.push(makeRule('notblank')); changed(true) } }))),
+            frow('Name of the new column', textEl(s.name, v => { s.name = v; typed() }, { placeholder: 'Issues' })),
+            frow('Keep', selectEl([['all', 'All rows'], ['bad', 'Only rows with a problem'], ['good', 'Only rows without a problem']], s.only || 'all', v => { s.only = v; changed(true) })),
+            h('div', { class: 'help', text: 'Numbers typed as text ("1,200.50", "RM 50") are read as numbers. In "A × B" a row is skipped when one of the three cells is blank. Row numbers in the messages are the row numbers before this step.' }))
+    }
+
+    function formCleanNames(s) {
+        const cols = columnsBefore()
+        const after = E.cleanColumnNames(cols, s)
+        const show = x => String(x).replace(/\r\n|\r|\n/g, '⏎')
+        const tbl = h('table', { class: 'keys names' })
+        let n = 0
+        cols.forEach((c, i) => {
+            if (c === after[i]) return
+            n++
+            tbl.appendChild(h('tr', null, h('td', { class: 'old', text: show(c), title: c }), h('td', { class: 'muted', text: '→' }), h('td', { text: show(after[i]), title: after[i] })))
+        })
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Tidies all column names in one go. Example: "PODIUM⏎(Qty) " (with a line break and a space at the end) becomes "PODIUM (Qty)". Two columns never get the same name.' }),
+            frow('Clean', checkEl('Line breaks become a space', s.lineBreaks !== false, v => { s.lineBreaks = v; changed(true) }),
+                checkEl('Remove extra spaces', s.spaces !== false, v => { s.spaces = v; changed(true) }),
+                checkEl('Remove symbols', !!s.symbols, v => { s.symbols = v; changed(true) }, 'Removes every character that is not a letter, a digit, a space or one of _ - ( ) % /')),
+            frow('Letters', selectEl([['keep', 'Keep as they are'], ['proper', 'Capitalize Each Word'], ['upper', 'UPPER CASE'], ['lower', 'lower case']], s.case || 'keep', v => { s.case = v; changed(true) })),
+            frowTop(n ? nf(n) + (n === 1 ? ' name changes' : ' names change') : 'Names', n ? tbl : h('span', { class: 'muted', text: 'No name changes: the names are clean already.' })),
+            h('div', { class: 'help', text: 'Steps after this one must use the new names. Put this step near the top, right after the source.' }))
+    }
+
+
     // ---------- steps list ----------
 
     function renderSteps() {
@@ -1205,6 +1624,7 @@
         if (type === 'append' && !step.sources.length) step.sources.push({ type: 'range', sheet: '', address: '' })
         if (type === 'conditional') step.name = E.uniqueName(cols, step.name || 'Result')
         if (type === 'merge') S.guessKeys = step
+        if (type === 'compare') S.guessKeys = step
         const at = S.sel // insert after the selected item
         S.query.steps.splice(at, 0, step)
         S.sel = at + 1
@@ -1442,7 +1862,7 @@
         const items = [
             ['Sort A → Z', () => go('sort', { column: col, desc: false })],
             ['Sort Z → A', () => go('sort', { column: col, desc: true })],
-            ['Filter…', () => go('filter', { column: col, op: 'eq', value: '' }, true)]
+            ['Filter…', () => go('filter', filterStart(col))]
         ]
         if (cellValue !== undefined) {
             const v = E.isBlank(cellValue) ? '' : String(cellValue)

@@ -198,7 +198,7 @@
         const specs = [q.source]
         ;(q.steps || []).forEach(s => {
             if (s.type === 'append') (s.sources || []).forEach(x => specs.push(x))
-            if (s.type === 'merge') specs.push(s.source)
+            if (s.type === 'merge' || s.type === 'compare') specs.push(s.source)
         })
         return specs.filter(Boolean)
     }

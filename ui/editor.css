@@ -304,3 +304,39 @@
 .form:not(.wide) .w-path { width: 100%; }
 .side-title .grow { flex: 1 1 auto; }
 .side-title button.icon { font-size: 14px; padding: 0 6px; min-width: 26px; }
+
+/* ---------- 2.1: compare, running total / rank, check rules, clean names, sort levels, filter list ---------- */
+.form .live:empty { display: none; }
+.countline { font-variant-numeric: tabular-nums; }
+.msg.ok.countline, .msg.warn.countline { font-weight: 600; }
+.issues { margin: -4px 0 8px; padding: 0 12px; color: var(--muted); }
+.issues div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.issues b { color: var(--ink); }
+.w-val { width: 96px; }
+.w-val2 { width: 220px; }
+.w-full { width: 100%; }
+/* tick buttons for columns inside a rule */
+.ticks .chip { background: var(--field); border-color: var(--line-strong); padding: 1px 8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ticks .chip:hover { background: var(--head); border-color: var(--accent); }
+.ticks .chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.rules.checks .rule > .row:first-child { flex-wrap: nowrap; }
+.rules.checks .rule > .row:first-child select { flex: 1 1 auto; min-width: 0; }
+.rules.checks .kw { min-width: 16px; }
+.rules.checks .rule > select { width: 100%; }
+.rules .row.eq { flex-wrap: nowrap; }
+.rules .row.eq select { flex: 1 1 0; min-width: 0; }
+/* tick list of values ("is one of") */
+.vticks { width: 100%; }
+.vsearch { width: 100%; margin-bottom: 4px; }
+.vlist { max-height: 240px; }
+.vlist .ci { cursor: pointer; }
+.vlist .ci .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vlist .ci .cnt { flex: 0 0 auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.vsum { font-variant-numeric: tabular-nums; }
+/* sort levels, name list */
+.keys.levels .lv { white-space: nowrap; width: 1%; }
+.form:not(.wide) .keys.levels td:nth-child(3) { width: 40%; }
+.keys.names { table-layout: fixed; width: 100%; }
+.keys.names td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keys.names td:nth-child(2) { width: 20px; }
+.keys.names .old { color: var(--muted); }
