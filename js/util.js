@@ -1,5 +1,5 @@
 // Small helpers shared by every page of the add-in.
-var PQ_VERSION = '2.0.0'
+var PQ_VERSION = '2.1.0'
 var WPS_Enum = {
     msoCTPDockPositionLeft: 0,
     msoCTPDockPositionRight: 2,

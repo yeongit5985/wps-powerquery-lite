@@ -1,5 +1,56 @@
 # Changelog
 
+## 2.1.0
+Things Excel Power Query does not have, plus speed and fixes from a hard test with messy made-up BQ tables (up to 50,000 rows).
+
+**Report: our own pivot** (Load… → **Report**)
+- A grouped summary made by Power Query Lite itself, written as normal formatted cells. It does not use the WPS PivotTable, so it has none of its limits.
+- Pick fields for **Rows / Columns / Values** (click a field, drag it, or use the list). **Start for me** and **BQ report** make a sensible report in one click. You see the result at once in the window.
+- Values can be **text** too: *Same value* (shows the Unit or Rate when it is the same in the group), *Join text*, First / Last, besides Sum, Count, Average, Min, Max, Count distinct.
+- **Show as**: % of grand total, % of parent group, % of column total, running total, rank, difference from the previous column.
+- Subtotal for every level (below, or on the heading row), grand total at the top or bottom, **Top N** with an "Others" row, order by the data, A → Z or by a value, zero shown as 0 / - / empty, hide zero rows, one line per data row, totals as real `=SUBTOTAL` / `=SUM` formulas.
+- Layouts: Outline, Tabular, Mixed (some fields as heading rows, the rest as columns: the classic BQ page).
+- Uses the same styles as the PivotTable style (ready-made and your saved ones). Rebuilt on every Refresh. It never writes over your own cells.
+
+**Health check** (the **Health** chip above the preview)
+- A score from 0 to 100 for the table at the selected step, and a list of what is wrong in plain words: numbers stored as text, total rows inside the data, cell errors, blank rows, blank cells under a heading (fill down), dates stored as text, extra spaces, the same value written in different ways (M2 / m2), repeated rows, header rows inside the data, rows where Amount is not Qty × Rate, and more.
+- **Show rows** shows the rows of a finding in the preview. Each finding has a **one-click fix** that adds normal steps. **Fix all safe** adds all fixes that cannot lose data, in the right order. One Undo takes it back.
+- Plain rules only. No AI, nothing leaves your computer.
+
+**New steps**
+- **Compare tables**: what changed between two versions of a table (BQ revision 1 and 2): Added / Removed / Changed / Same, with old, new and difference columns. Keys are guessed, numbers can have a tolerance, case and spaces can be ignored.
+- **Running total / rank**: running total, running count, % of total, % of group, cumulative %, rank, difference and % change from the row above, previous / next value, moving average. Can start again for each group.
+- **Check rules**: rules without formulas (must not be blank, must not repeat, must be a number, between, one of a list, A × B = C, columns add up to a total). Writes what is wrong in an "Issues" column, or keeps only the bad or the good rows.
+- **Clean column names**: line breaks, extra spaces, symbols, letter case, for all columns in one step.
+- **Filter rows** is much stronger: an Excel-like **tick list** ("is one of" / "is not one of"), between, does not begin / end with, **And / Or** conditions, "any column", and dates typed as you see them.
+- **Sort** by many columns in one step. Numbers sort before text, blanks are always last.
+- Column menu: **Calculate** (running total, % of total, rank, change, row number) and **Check rule…**.
+
+**Easier**
+- **Steps in words** (⋯ menu): the whole query as a numbered list in plain English, ready to copy into an e-mail or a method note.
+- **Share query** (⋯ menu): copy a query as text and paste it into another workbook or send it to a colleague.
+- The steps list shows what each step did ("300 → 288 rows", "+1 column").
+- The preview shows the first 150 and the last 50 rows, marks the **cells a step changed**, and scrolls to the new column.
+- **Reload** button; the preview also notices when the source sheet changed while you were away.
+- Add-step search finds steps by other words (vlookup, countif, trim, dedupe…), best match first.
+- Keyboard: the steps list, the Load window (Tab stays inside, Esc closes) and the menus work without a mouse.
+- Error help can jump to the earlier step that removed the column.
+
+**Faster**
+- The editor keeps the result of the steps that did not change. On 50,000 rows a change now recalculates in under 0.1 s (before: 4 to 5 s).
+
+**Fixed** (found by the test)
+- Sums and group totals no longer skip numbers typed as text ("1,200.50", "RM 50", "(150)") and no longer show tiny float errors.
+- `[PODIUM (Qty)]` finds a header written on two lines. Header names with line breaks are shown on one line.
+- Refresh never writes over your own cells or another table next to the output; it stops with a clear message.
+- Changing how a query is loaded puts the old settings back when the new ones fail.
+- A renamed output sheet or table is found again on refresh.
+- Text that looks like a date or a fraction ("1/2", "3-4") is kept as text when written.
+- CSV: the delimiter is found correctly when values in quotes have commas.
+- Deleting a query that other queries use, queries that use each other in a loop, and an empty source now give clear messages.
+- Undo still works after Minimise → Continue editing.
+- Many smaller fixes in Change type ("Show these rows" for cells that cannot be changed), If / then on dates, Malay month names, Group by "Ignore upper / lower case".
+
 ## 2.0.0
 Bigger update: more power, easier to use, and a new look.
 

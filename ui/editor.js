@@ -1982,6 +1982,14 @@
             ['Remove duplicates', () => go('dedupe', { columns: [col] })]
         ]])
         items.push(['If / then column…', () => go('conditional', { rules: [{ column: col, op: 'eq', value: '', valueCol: false, output: '', outputCol: false }] }, true)])
+        items.push(['Calculate', [
+            ['Running total', () => go('window', { op: 'runtotal', column: col })],
+            ['% of total', () => go('window', { op: 'pcttotal', column: col })],
+            ['Rank (largest = 1)', () => go('window', { op: 'rankdesc', column: col })],
+            ['Change from the row above', () => go('window', { op: 'diff', column: col })],
+            ['Row number', () => go('index', {})]
+        ]])
+        items.push(['Check rule…', () => go('validate', { rules: [{ kind: 'notblank', columns: [col] }] }, true)])
         const m = h('div', { id: 'colMenu', class: 'ctxmenu', role: 'menu' })
         m.appendChild(h('div', { class: 'ctx-title', text: col, title: col }))
         items.forEach(it => {

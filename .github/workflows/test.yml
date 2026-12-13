@@ -8,5 +8,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: node test/engine.test.js
-      - run: node test/runner.test.js
+      - run: npm test
