@@ -16,7 +16,7 @@
             <div class="grow"></div>
             <span id="saveChip" class="chip-save" title="Shows if this query has changes that are not saved yet"></span>
             <button id="btnSave" title="Save the query in this workbook (does not write the result)">Save</button>
-            <button id="btnLoad" class="primary" title="Save the query and load the result (choose Table, PivotTable, Plain range or Connection only)">Load…</button>
+            <button id="btnLoad" class="primary" title="Save the query and load the result (choose Table, PivotTable, Report, Plain range or Connection only)">Load…</button>
             <div class="more-wrap">
                 <button id="btnMore" class="more-btn" title="More: Minimise, Close, Theme">⋯</button>
                 <div id="moreMenu" class="menu hidden">
@@ -76,6 +76,7 @@
                 <input type="text" id="outCell" class="w-cell" value="A1" spellcheck="false">
             </div>
             <div id="ldPivot" class="ldpivot hidden"></div>
+            <div id="ldReport" class="ldreport hidden"></div>
             <div class="row dlg-actions">
                 <button id="ldCancel">Cancel</button>
                 <button id="ldGo" class="primary">Load</button>
@@ -85,6 +86,7 @@
 
     <script src="../js/util.js?v=2.0.0"></script>
     <script src="../js/engine.js?v=2.0.0"></script>
+    <script src="../js/report.js?v=2.0.0"></script>
     <script src="../js/wpsio.js?v=2.0.0"></script>
     <script src="../js/runner.js?v=2.0.0"></script>
     <script src="shell.js?v=2.0.0"></script>
