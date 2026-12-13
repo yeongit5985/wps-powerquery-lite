@@ -4,6 +4,7 @@
     const E = PQ.engine, IO = PQ.io, R = PQ.runner
     const app = () => window.Application
 
+    const API = window.PQEditor = {} // what add-on files (ui/insight.js) may use; filled at the end of this file
     const S = {
         wbName: '',
         originalName: '',   // name when the editor opened ('' for a new query)
@@ -12,12 +13,14 @@
         sel: 0,             // 0 = Source, i + 1 = step i
         res: null,          // last preview result
         timer: null,
-        dirty: false
+        dirty: false,
+        cache: R.makeCache()   // source tables + the table after each step, so a change only runs the steps after it
     }
 
     const STEP_HELP = {
         append: 'Stack other tables under this one',
         merge: 'Join another table by key columns',
+        compare: 'Show what changed between two versions', window: 'Running total, rank, % of total, change…', validate: 'Find mistakes with rules (no formulas)', cleannames: 'Tidy all column names in one go',
         custom: 'New column from a formula',
         pivot: 'Column values become new columns',
         unpivot: 'Columns become rows',
@@ -48,6 +51,18 @@
         errors: 'Remove or replace #N/A, #VALUE!…',
         conditional: 'If … then … else (no formula)'
     }
+    // other words people type when they look for a step (Excel function names, everyday words)
+    const STEP_WORDS = {
+        merge: 'vlookup xlookup lookup match index join combine bring', append: 'stack union add rows combine below', groupby: 'sumif sumifs countif subtotal total summary summarize aggregate',
+        pivot: 'crosstab cross tab', unpivot: 'flatten normalize melt', combine: 'concat concatenate textjoin join text', split: 'text to columns separate delimiter',
+        text: 'trim clean upper lower proper case spaces', replace: 'find substitute swap', dedupe: 'unique distinct duplicates', filter: 'where keep only show hide',
+        removeblank: 'empty rows delete', fill: 'copy down merged cells', changetype: 'number date text convert value datevalue', custom: 'formula calculate calc if',
+        conditional: 'if ifs switch when case', rowcalc: 'sum total add across average', errors: 'iferror iserror na n/a value div', index: 'row number numbering serial count',
+        numformat: 'currency decimal percent format', extract: 'left right mid len', math: 'round multiply divide abs', sort: 'order arrange rank', select: 'pick reorder order of columns',
+        removecols: 'delete drop', keeprows: 'top bottom first last head tail', skiptop: 'title rows header', promote: 'header first row', transpose: 'rotate flip',
+        compare: 'diff difference changes revision reconcile versus vs old new', window: 'running cumulative rank percent share previous moving average', validate: 'check audit verify test rules wrong mistake',
+        cleannames: 'header names rename tidy'
+    }
     const MENU_GROUPS = [
         ['Combine tables', ['append', 'merge']],
         ['Table shape', ['groupby', 'pivot', 'unpivot', 'transpose', 'promote', 'demote']],
@@ -55,6 +70,11 @@
         ['Columns', ['select', 'removecols', 'rename', 'split', 'combine', 'conditional', 'custom', 'rowcalc', 'index']],
         ['Change values', ['replace', 'text', 'changetype', 'numformat', 'extract', 'math']]
     ]
+    // 2.1 steps: [step, its group, the step it comes after]
+    ;[['compare', 'Combine tables', 'merge'], ['validate', 'Rows', 'errors'], ['cleannames', 'Columns', 'rename'], ['window', 'Columns', 'index']].forEach(p => {
+        const g = MENU_GROUPS.filter(x => x[0] === p[1])[0] || MENU_GROUPS[MENU_GROUPS.length - 1]
+        g[1].splice(g[1].indexOf(p[2]) >= 0 ? g[1].indexOf(p[2]) + 1 : g[1].length, 0, p[0])
+    })
 
     // ---------- tiny DOM helpers ----------
 
@@ -99,7 +119,9 @@
         })
         if (!found && value) s.appendChild(h('option', { value: value, text: value + ' (missing)' }))
         s.value = value === undefined || value === null ? '' : value
-        s.addEventListener('change', () => onChange(s.value))
+        const tip = () => { const o = s.options[s.selectedIndex]; s.title = o && s.value !== '' ? o.textContent : '' }
+        tip()
+        s.addEventListener('change', () => { tip(); onChange(s.value) })
         return s
     }
 
@@ -155,6 +177,22 @@
         return t ? t.columns : []
     }
 
+    // "PODIUM\n(Qty)" is shown as "PODIUM (Qty)" (tooltips keep the real name)
+    function flatName(c) { return String(c).replace(/\s*[\r\n]+\s*/g, ' ') }
+
+    // Facts about a table that take time to work out (profile, number columns): worked out once per table, then kept.
+    const INFO = typeof WeakMap === 'function' ? new WeakMap() : null
+    function tableInfo(t) {
+        if (!INFO || !t) return {}
+        let i = INFO.get(t)
+        if (!i) { i = {}; INFO.set(t, i) }
+        return i
+    }
+    function profileOf(t) {
+        const i = tableInfo(t)
+        return i.profile || (i.profile = E.profileTable(t))
+    }
+
     function tryResolve(spec) {
         if (!spec || !S.res) return { table: null, error: null }
         try { return { table: S.res.ctx.resolveSource(spec), error: null } } catch (e) { return { table: null, error: e.message } }
@@ -171,7 +209,8 @@
             recordHistory()
             recompute()
             if (redraw) renderForm()
-        }, full ? 0 : 450)
+        }, full ? 0 : (S.lastMs !== undefined && S.lastMs < 80 ? 250 : 450)) // a quick preview follows the typing sooner
+        S.flashNext = true // the preview may scroll to the column this change made
         setSaveChip()
     }
 
@@ -192,7 +231,8 @@
         }))
         const book = wb()
         if (spec.type === 'range') {
-            w.appendChild(selectEl(IO.listSheets(book), spec.sheet, v => { spec.sheet = v; onChange(true) }, '(pick a sheet)'))
+            // another sheet: the old range address does not belong to it
+            w.appendChild(selectEl(IO.listSheets(book), spec.sheet, v => { spec.sheet = v; spec.address = ''; onChange(true) }, '(pick a sheet)'))
             w.appendChild(textEl(spec.address, v => { spec.address = v.trim(); onChange(false) },
                 { placeholder: 'All data', title: 'Range like A1:F200. Leave empty to use all used cells of the sheet.' }))
             w.appendChild(h('button', {
@@ -212,9 +252,10 @@
         } else if (spec.type === 'name') {
             w.appendChild(selectEl(IO.listNames(book), spec.name, v => { spec.name = v; onChange(true) }, '(pick a name)'))
         } else if (spec.type === 'query') {
-            // hide queries that use this one (that would make a loop)
+            // hide queries that use this one, also through other queries (that would make a loop)
             const me = String(S.query.name).toLowerCase(), orig = String(S.originalName).toLowerCase()
-            const ok = S.queries.filter(q => !R.usesQuery(q, S.query.name) && !(orig && R.usesQuery(q, S.originalName)) &&
+            const users = R.dependents(S.queries, S.query.name).concat(orig ? R.dependents(S.queries, S.originalName) : []).map(n => String(n).toLowerCase())
+            const ok = S.queries.filter(q => users.indexOf(String(q.name).toLowerCase()) < 0 &&
                 String(q.name).toLowerCase() !== me).map(q => q.name)
             w.appendChild(selectEl(ok, spec.name, v => { spec.name = v; onChange(true) }, '(pick a query)'))
         } else if (spec.type === 'csv' || spec.type === 'file') {
@@ -289,15 +330,20 @@
 
     // ---------- column check list (choose / dedupe / unpivot / group by / merge columns) ----------
 
+    // opts.reorder: arrows to change the order. opts.numbers: the number columns (adds a "Numbers" link).
+    // A list of more than 8 columns is taller and has a box to find a column by part of its name.
     function checkList(allCols, chosen, onChange, opts) {
         opts = opts || {}
-        const box = h('div', { class: 'checklist' })
+        const big = allCols.length > 8
+        const box = h('div', { class: 'checklist' + (big ? ' tall' : '') })
+        const rows = []
         // order: chosen (in their order) first when ordering is allowed, then the rest
         let order = allCols.slice()
         if (opts.reorder) order = chosen.filter(c => allCols.indexOf(c) >= 0).concat(allCols.filter(c => chosen.indexOf(c) < 0))
         order.forEach(c => {
             const on = chosen.indexOf(c) >= 0
-            const row = h('div', { class: 'ci' })
+            const row = h('div', { class: 'ci', 'data-col': c })
+            rows.push([c, row])
             const cb = h('input', { type: 'checkbox', checked: on })
             cb.addEventListener('change', () => {
                 let next = chosen.filter(x => x !== c)
@@ -309,7 +355,7 @@
                 onChange(next)
             })
             row.appendChild(cb)
-            row.appendChild(h('span', { class: 'nm', text: c }))
+            row.appendChild(h('span', { class: 'nm', text: flatName(c), title: c }))
             if (opts.reorder && on) {
                 const i = chosen.indexOf(c)
                 row.appendChild(h('button', { text: '↑', title: 'Move up', disabled: i === 0, onclick: () => { const n = chosen.slice(); n.splice(i, 1); n.splice(i - 1, 0, c); onChange(n) } }))
@@ -318,24 +364,105 @@
             box.appendChild(row)
         })
         if (!allCols.length) box.appendChild(h('div', { class: 'muted', text: 'No columns (fix the steps above first).' }))
-        const tools = h('div', { class: 'row small' },
-            h('button', { class: 'link', text: 'All', onclick: () => onChange(allCols.slice()) }),
-            h('button', { class: 'link', text: 'None', onclick: () => onChange([]) }))
-        return h('div', null, box, tools)
+        // find box: hides the rows that do not have the typed text. All / None then work on the rows shown.
+        let find = null
+        const noHit = h('div', { class: 'muted hidden', text: 'No column has this text.' })
+        const shown = () => {
+            const q = find ? find.value.trim().toLowerCase() : ''
+            return q ? allCols.filter(c => flatName(c).toLowerCase().indexOf(q) >= 0) : null
+        }
+        const applyFind = () => {
+            const vis = shown()
+            rows.forEach(r => r[1].classList.toggle('hidden', !!vis && vis.indexOf(r[0]) < 0))
+            noHit.classList.toggle('hidden', !vis || vis.length > 0)
+        }
+        if (big) {
+            find = h('input', { type: 'text', class: 'cl-find', placeholder: 'Find a column…', spellcheck: 'false', 'aria-label': 'Find a column in this list',
+                title: 'Type part of a column name. All / None then tick only the columns shown.' })
+            find.addEventListener('input', applyFind)
+            find.addEventListener('keydown', ev => { if (ev.key === 'Escape' && find.value) { ev.stopPropagation(); find.value = ''; applyFind() } })
+            find.pqApply = applyFind
+            box.appendChild(noHit)
+        }
+        const merged = more => (opts.reorder ? chosen.concat(more.filter(c => chosen.indexOf(c) < 0)) : allCols.filter(c => chosen.indexOf(c) >= 0 || more.indexOf(c) >= 0))
+        const nums = (opts.numbers || []).filter(c => allCols.indexOf(c) >= 0)
+        const tools = h('div', { class: 'row small cl-tools' },
+            h('button', { class: 'link', text: 'All', title: 'Tick all columns (when you typed in the find box: all columns shown)', onclick: () => { const vis = shown(); onChange(vis ? merged(vis) : allCols.slice()) } }),
+            h('button', { class: 'link', text: 'None', title: 'Untick all columns (when you typed in the find box: the columns shown)', onclick: () => { const vis = shown(); onChange(vis ? chosen.filter(c => vis.indexOf(c) < 0) : []) } }),
+            nums.length ? h('button', { class: 'link', text: 'Numbers', title: 'Tick the ' + nums.length + ' column(s) that have numbers in them, and no others', onclick: () => onChange(nums.slice()) }) : null)
+        return h('div', { class: 'cl-wrap' }, find, box, tools)
+    }
+
+    // Bug fix: a redraw of the same form keeps the scroll positions, the text in the find boxes and the focus.
+    const FOCUSABLE = 'input, select, textarea, button'
+    function formKey() {
+        const step = S.sel > 0 ? S.query.steps[S.sel - 1] : null
+        return S.sel + ':' + (step ? step.type : 'source')
+    }
+    function upTo(el, cls, stop) {
+        while (el && el !== stop) { if (el.classList && el.classList.contains(cls)) return el; el = el.parentNode }
+        return null
+    }
+    function formKeep(f) {
+        const keep = { key: S.formKey, top: f.scrollTop, lists: [], focus: null }
+        const wraps = Array.prototype.slice.call(f.querySelectorAll('.cl-wrap'))
+        wraps.forEach(w => {
+            const box = w.querySelector('.checklist'), find = w.querySelector('.cl-find')
+            keep.lists.push({ top: box ? box.scrollTop : 0, find: find ? find.value : '' })
+        })
+        const a = document.activeElement
+        if (a && a !== f && f.contains(a)) {
+            const row = upTo(a, 'ci', f), wrap = upTo(a, 'cl-wrap', f)
+            keep.focus = {
+                index: Array.prototype.indexOf.call(f.querySelectorAll(FOCUSABLE), a), tag: a.tagName, type: a.type || '',
+                list: wrap ? wraps.indexOf(wrap) : -1, col: row ? row.getAttribute('data-col') : null, text: a.tagName === 'BUTTON' ? a.textContent : ''
+            }
+            try { if (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && a.type === 'text')) { keep.focus.start = a.selectionStart; keep.focus.end = a.selectionEnd } } catch (e) { /* ignore */ }
+        }
+        return keep
+    }
+    function formRestore(f, keep) {
+        S.formKey = formKey()
+        if (!keep || keep.key !== S.formKey) return
+        const wraps = Array.prototype.slice.call(f.querySelectorAll('.cl-wrap'))
+        wraps.forEach((w, i) => {
+            const o = keep.lists[i]
+            if (!o) return
+            const box = w.querySelector('.checklist'), find = w.querySelector('.cl-find')
+            if (find && o.find) { find.value = o.find; find.pqApply() }
+            if (box) box.scrollTop = o.top
+        })
+        f.scrollTop = keep.top
+        const fo = keep.focus
+        if (!fo) return
+        let el = null
+        if (fo.col !== null && fo.list >= 0 && wraps[fo.list]) {
+            // a tick box (or its arrows) in a list: the same column, wherever it is now
+            const row = Array.prototype.filter.call(wraps[fo.list].querySelectorAll('.ci'), r => r.getAttribute('data-col') === fo.col)[0]
+            if (row) el = Array.prototype.filter.call(row.querySelectorAll(FOCUSABLE), x => x.tagName === fo.tag && (fo.tag !== 'BUTTON' || x.textContent === fo.text))[0] || row.querySelector('input')
+        } else {
+            el = f.querySelectorAll(FOCUSABLE)[fo.index]
+            if (el && (el.tagName !== fo.tag || (el.type || '') !== fo.type)) el = null
+        }
+        if (!el || el.disabled) return
+        try { el.focus({ preventScroll: true }) } catch (e) { try { el.focus() } catch (e2) { /* ignore */ } }
+        try { if (fo.start !== undefined && fo.start !== null) { el.selectionStart = fo.start; el.selectionEnd = fo.end } } catch (e) { /* ignore */ }
     }
 
     // ---------- forms ----------
 
     function renderForm() {
         const f = document.getElementById('form')
+        const keep = formKeep(f)
         f.innerHTML = ''
-        if (S.sel === 0) { f.appendChild(formSource()); return }
+        if (S.sel === 0) { f.appendChild(formSource()); formRestore(f, keep); return }
         const step = S.query.steps[S.sel - 1]
         if (!step) { S.sel = 0; renderForm(); return }
         const title = h('h2', { text: (S.sel) + '. ' + E.STEP_LABELS[step.type] })
         f.appendChild(title)
         const fn = {
             append: formAppend, merge: formMerge, custom: formCustom, select: formSelect, rename: formRename,
+            compare: formCompare, window: formWindow, validate: formValidate, cleannames: formCleanNames,
             filter: formFilter, sort: formSort, dedupe: formDedupe, pivot: formPivot, unpivot: formUnpivot,
             promote: formPromote, demote: formDemote, skiptop: formSkipTop, rowcalc: formRowCalc,
             groupby: formGroupBy, replace: formReplace, fill: formFill, split: formSplit, combine: formCombine,
@@ -351,6 +478,7 @@
         else if (S.res && S.res.errorStep !== null && S.res.errorStep < S.sel - 1) {
             f.appendChild(h('div', { class: 'msg warn', text: 'An earlier step has an error, so this step cannot run yet.' }))
         }
+        formRestore(f, keep)
     }
 
     function formSource() {
@@ -362,8 +490,11 @@
             h('div', { class: 'help' }, 'Tip: “Another query” lets you build on the result of a saved query (for example a cleaned table you reuse).')
         )
         if (S.res && S.res.errorStep === -1) wrap.appendChild(errorHelp(-1, true))
+        else if (sourceIsEmpty()) wrap.appendChild(h('div', { class: 'msg warn', id: 'srcEmpty', text: 'No data found here: the sheet or range is empty. Pick another sheet, or change the range.' }))
         return wrap
     }
+
+    function sourceIsEmpty() { return !!(S.res && S.res.snapshots[0] && !S.res.snapshots[0].columns.length) }
 
     function formAppend(s) {
         const list = h('div', { class: 'box' })
@@ -581,16 +712,13 @@
         updateExample()
         const fmtInput = textEl(s.format, v => { s.format = v; changed(false) }, { placeholder: 'General', style: 'width:120px' })
         const fmtSel = selectEl(PRESETS, PRESETS.some(p => p[0] === (s.format || '')) ? (s.format || '') : '', v => { s.format = v; fmtInput.value = v; changed(false) })
-        // numbers first: columns that have at least one number in them
-        const t = inputTable()
-        const numeric = cols.filter((c, j) => t && t.rows.some(r => typeof r[j] === 'number'))
+        const numeric = numericCols() // columns that have at least one number in them
         return h('div', null,
             h('p', { class: 'intro', text: 'Adds a column that totals the ticked columns in each row (blank cells count as nothing). Example: tick the PODIUM, FACILITIES, TOWER and Unallocated columns to get the total quantity per item.' }),
             frow('New column name', textEl(s.name, v => { s.name = v; changed(false) }, { style: 'width:220px' })),
             frow('Operation', selectEl(Object.keys(E.ROW_OP_LABELS).map(k => [k, E.ROW_OP_LABELS[k]]), s.op || 'sum', v => { s.op = v; changed(true) })),
             frowTop('Columns', h('div', null,
-                checkList(cols, (s.columns || []).filter(c => cols.indexOf(c) >= 0), next => { s.columns = next; changed(true) }),
-                numeric.length ? h('button', { class: 'link small', text: 'Tick all number columns', onclick: () => { s.columns = numeric.slice(); changed(true) } }) : null)),
+                checkList(cols, (s.columns || []).filter(c => cols.indexOf(c) >= 0), next => { s.columns = next; changed(true) }, { numbers: numeric }))),
             frow('Formula', h('span', { class: 'muted small', text: 'Row 2 becomes:' }), example),
             frow('Number format', fmtSel, fmtInput),
             frow('', checkEl('Write values only (no formulas)', !!s.asValues, v => { s.asValues = v; changed(true) })),
@@ -611,20 +739,185 @@
             frow('New name', textEl(s.to, v => { s.to = v; changed(false) }, { style: 'width:220px' })))
     }
 
+    // 1234567 -> "1,234,567"
+    function nf(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',') }
+
+    // A cell value as the preview shows it (dates as dates, numbers in their number format)
+    function valueLabel(v, fmt) {
+        if (E.isBlank(v)) return '(blank)'
+        if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
+        if (typeof v === 'number') {
+            if (fmt && !/^general$/i.test(fmt)) { try { return E.formatSample(v, fmt).replace(/ \(red\)$/, '') } catch (e) { /* plain below */ } }
+            return E.textOf(v, fmt)
+        }
+        return String(v)
+    }
+
+    // Parts of a form that show numbers from the step's RESULT (count lines) are drawn again after the preview was calculated.
+    function liveBox(draw) {
+        const box = h('div', { class: 'live' })
+        box.pqDraw = () => { box.innerHTML = ''; add(box, draw()) }
+        box.pqDraw()
+        return box
+    }
+    // For typing and ticking inside a long list: the preview is calculated a moment later and the count lines follow.
+    // The form itself is not rebuilt, so the cursor and the scroll position stay where they are.
+    function typed() {
+        changed(false)
+        clearTimeout(S.liveTimer)
+        S.liveTimer = setTimeout(() => {
+            Array.prototype.forEach.call(document.querySelectorAll('#form .live'), b => { if (b.pqDraw) b.pqDraw() })
+        }, 520)
+    }
+    function resultInfo() { return S.res ? E.stepInfo(S.res.snapshots[S.sel]) : null }
+
+    // "Filter…" in the column menu: a tick list with every value ticked, so nothing changes until a value is unticked
+    const TICK_MAX = 1000
+    function filterStart(col) {
+        const t = S.res ? S.res.snapshots[S.sel] : null
+        const d = t ? E.distinctValues(t, col) : { values: [], total: 0 }
+        // too many different values for a list: start with a text search that keeps every row
+        if (!d.total || d.total > TICK_MAX) return { column: col, op: 'contains', value: '' }
+        return { column: col, op: 'in', values: d.values.map(x => x.value) }
+    }
+
+    // Excel-like tick list of the values of a column (for "is one of" / "is not one of"). Ticks change s.values.
+    function valueTicks(s, t, col) {
+        const fmt = t.formats[E.findColumn(t.columns, col)]
+        const all = E.distinctValues(t, col).values
+        const inData = {}
+        all.forEach(x => { inData[E.listKey(x.value)] = true })
+        // ticked values that are not in the data now stay in the list
+        ;(s.values || []).forEach(v => { const k = E.listKey(v); if (!inData[k]) { inData[k] = true; all.push({ value: v, count: 0 }) } })
+        const picked = {}
+        ;(s.values || []).forEach(v => { picked[E.listKey(v)] = true })
+        const box = h('div', { class: 'checklist vlist' })
+        const search = h('input', { type: 'text', class: 'vsearch', placeholder: 'Search ' + nf(all.length) + ' values…', spellcheck: 'false' })
+        const note = h('div', { class: 'help' }), sum = h('span', { class: 'muted vsum' })
+        let hits = all
+        const save = () => {
+            s.values = all.filter(x => picked[E.listKey(x.value)]).map(x => x.value)
+            sum.textContent = nf(s.values.length) + ' of ' + nf(all.length) + ' ticked'
+            typed()
+        }
+        const draw = () => {
+            const q = search.value.trim().toLowerCase()
+            hits = q ? all.filter(x => valueLabel(x.value, fmt).toLowerCase().indexOf(q) >= 0) : all
+            box.innerHTML = ''
+            hits.slice(0, TICK_MAX).forEach(x => {
+                const k = E.listKey(x.value), lbl = valueLabel(x.value, fmt)
+                const cb = h('input', { type: 'checkbox', checked: !!picked[k] })
+                cb.addEventListener('change', () => { picked[k] = cb.checked; save() })
+                box.appendChild(h('label', { class: 'ci' }, cb, h('span', { class: 'nm' + (E.isBlank(x.value) ? ' muted' : ''), text: lbl, title: lbl }),
+                    h('span', { class: 'cnt', text: x.count ? nf(x.count) : 'not in the data now' })))
+            })
+            if (!hits.length) box.appendChild(h('div', { class: 'muted', text: all.length ? 'No value matches the search.' : 'The column has no rows.' }))
+            note.textContent = hits.length > TICK_MAX ? 'Showing the first ' + nf(TICK_MAX) + ' of ' + nf(hits.length) + ' values. Type in the search box to find the others.' : ''
+        }
+        const setAll = on => { hits.forEach(x => { picked[E.listKey(x.value)] = on }); draw(); save() }
+        search.addEventListener('input', draw)
+        draw()
+        sum.textContent = nf((s.values || []).length) + ' of ' + nf(all.length) + ' ticked'
+        return h('div', { class: 'vticks' }, search, box,
+            h('div', { class: 'row small' },
+                h('button', { class: 'link', text: 'All', title: 'Tick every value (while you search: every value found)', onclick: () => setAll(true) }),
+                h('button', { class: 'link', text: 'None', title: 'Untick every value (while you search: every value found)', onclick: () => setAll(false) }),
+                h('span', { class: 'grow' }), sum),
+            note)
+    }
+
     function formFilter(s) {
-        const noValue = s.op === 'blank' || s.op === 'notblank'
+        const t = inputTable(), cols = columnsBefore()
+        const any = s.column === '*'
+        const ci = t && !any ? E.findColumn(t.columns, s.column) : -1
+        const isDate = ci >= 0 && E.looksDateFormat(t.formats[ci])
+        const ANY_OPS = ['contains', 'notcontains', 'begins', 'notbegins', 'ends', 'notends', 'eq', 'ne']
+        const allOps = opts(E.FILTER_OPS_ALL)
+        const opList = any ? allOps.filter(o => ANY_OPS.indexOf(o[0]) >= 0) : allOps
+        const isList = o => o === 'in' || o === 'notin'
+        const hint = isDate ? '31/12/2024' : 'value'
+        // every value of the column (the list for "is one of" starts with all ticked: no row is removed yet)
+        const everyValue = () => {
+            const d = ci >= 0 ? E.distinctValues(t, s.column) : { values: [], total: 0 }
+            return d.total > TICK_MAX ? [] : d.values.map(x => x.value)
+        }
+        const setOp = v => {
+            const was = s.op
+            s.op = v
+            if (isList(v)) {
+                if (isList(was) && was !== v) { // "is one of" <-> "is not one of": the ticks turn around, the result stays the same
+                    const on = {}
+                    ;(s.values || []).forEach(x => { on[E.listKey(x)] = true })
+                    s.values = everyValue().filter(x => !on[E.listKey(x)])
+                } else if (!Array.isArray(s.values)) s.values = v === 'in' ? everyValue() : []
+            }
+            changed(true)
+        }
+        // the boxes for one condition (the first one, or one under "More conditions")
+        const valueBoxes = c => {
+            const o = c.op || 'eq'
+            if (o === 'blank' || o === 'notblank' || isList(o)) return null
+            if (o === 'between') return [textEl(c.value, v => { c.value = v; typed() }, { class: 'w-val', placeholder: isDate ? '01/01/2024' : 'from' }),
+                h('span', { class: 'muted', text: 'and' }), textEl(c.value2, v => { c.value2 = v; typed() }, { class: 'w-val', placeholder: isDate ? '31/12/2024' : 'to' })]
+            return textEl(c.value, v => { c.value = v; typed() }, { class: 'w-val2', placeholder: hint })
+        }
+        const op = s.op || 'eq'
+        let listPart = null
+        if (isList(op)) {
+            if (ci < 0) listPart = h('span', { class: 'muted', text: 'Pick a column first.' })
+            else listPart = h('div', null, valueTicks(s, t, s.column),
+                h('div', { class: 'help', text: op === 'in' ?
+                    'Rows with a ticked value are kept. Untick the values you do not want. A new value that comes into the data later is not ticked, so it is removed: to keep new values, use "is not one of" and tick only what must go.' :
+                    'Rows with a ticked value are removed. A new value that comes into the data later is kept.' }))
+        }
+        const mainBoxes = valueBoxes(s)
+        const more = Array.isArray(s.more) ? s.more : []
+        const moreOps = opList.filter(o => !isList(o[0]))
+        const moreBox = h('div', { class: 'rules' })
+        more.forEach((m, i) => {
+            const mBoxes = valueBoxes(m)
+            moreBox.appendChild(h('div', { class: 'rule' },
+                h('div', { class: 'row' },
+                    selectEl([['and', 'And'], ['or', 'Or']], m.join === 'or' ? 'or' : 'and', v => { m.join = v; changed(true) }),
+                    selectEl(moreOps, m.op || 'eq', v => { m.op = v; changed(true) }),
+                    h('span', { class: 'grow' }),
+                    h('button', { class: 'icon danger', text: '✕', title: 'Remove this condition', onclick: () => { s.more.splice(i, 1); if (!s.more.length) delete s.more; changed(true) } })),
+                mBoxes ? h('div', { class: 'row' }, mBoxes) : null))
+        })
         return h('div', null,
-            h('p', { class: 'intro', text: 'Keeps only the rows that match. Text matching ignores upper / lower case. For dates type yyyy-mm-dd.' }),
-            frow('Column', selectEl(columnsBefore(), s.column, v => { s.column = v; changed(true) }, '(pick a column)')),
-            frow('Condition', selectEl(Object.keys(E.FILTER_OPS).map(k => [k, E.FILTER_OPS[k]]), s.op, v => { s.op = v; changed(true) })),
-            noValue ? null : frow('Value', textEl(s.value, v => { s.value = v; changed(false) }, { style: 'width:220px' })))
+            h('p', { class: 'intro', text: 'Keeps only the rows that match. Upper / lower case does not matter. Choose "is one of" to tick values in a list, like the filter in Excel. On a date column type the date as 31/12/2024. Example: Unit is one of M2, M3 – and Qty is greater than 0.' }),
+            frow('Column', selectEl([['*', '(any column)']].concat(cols.map(c => [c, c])), s.column, v => {
+                s.column = v
+                if (v === '*' && ANY_OPS.indexOf(s.op) < 0) s.op = 'contains'
+                if (isList(s.op)) delete s.values // the ticks belonged to the other column
+                changed(true)
+            }, '(pick a column)')),
+            frow('Condition', selectEl(opList, op, setOp)),
+            isList(op) ? frowTop(op === 'in' ? 'Keep rows with these values' : 'Remove rows with these values', listPart) :
+                (mainBoxes ? frow(op === 'between' ? 'Values (both are included)' : 'Value', mainBoxes) : null),
+            any ? h('div', { class: 'help', text: 'Any column: the row is kept when the text is found in at least one column. With a "does not…" condition, no column may have it.' }) : null,
+            frowTop('More conditions', h('div', null, more.length ? moreBox : null,
+                h('button', { class: 'link', text: '+ Add a condition (And / Or)', onclick: () => { s.more = more.concat([{ join: 'and', op: any ? 'contains' : 'eq', value: '' }]); changed(true) } }),
+                more.length > 1 ? h('div', { class: 'help', text: 'The conditions are joined from the top: (first And / Or second) And / Or third.' }) : null)))
     }
 
     function formSort(s) {
+        const cols = columnsBefore()
+        const levels = [s].concat(Array.isArray(s.more) ? s.more : [])
+        const order = [['asc', 'A → Z, 1 → 9'], ['desc', 'Z → A, 9 → 1']]
+        const tbl = h('table', { class: 'keys levels' })
+        levels.forEach((l, i) => {
+            tbl.appendChild(h('tr', null,
+                h('td', { class: 'muted small lv', text: i ? 'then by' : 'Sort by' }),
+                h('td', null, selectEl(cols, l.column || '', v => { l.column = v; changed(true) }, '(pick a column)')),
+                h('td', null, selectEl(order, l.desc ? 'desc' : 'asc', v => { l.desc = v === 'desc'; changed(true) })),
+                h('td', null, i ? h('button', { class: 'icon danger', text: '✕', title: 'Remove this level', onclick: () => { s.more.splice(i - 1, 1); if (!s.more.length) delete s.more; changed(true) } }) : null)))
+        })
         return h('div', null,
-            h('p', { class: 'intro', text: 'For more than one sort level, add one Sort step per column: the LAST sort step is the main order.' }),
-            frow('Column', selectEl(columnsBefore(), s.column, v => { s.column = v; changed(true) }, '(pick a column)')),
-            frow('Order', selectEl([['asc', 'A to Z / smallest first'], ['desc', 'Z to A / largest first']], s.desc ? 'desc' : 'asc', v => { s.desc = v === 'desc'; changed(true) })))
+            h('p', { class: 'intro', text: 'Sorts the rows. Add a level to sort by more columns in the same step: rows that are equal in the first column are put in order by the next one. Example: Section A → Z, then Amount largest first.' }),
+            tbl,
+            h('button', { class: 'link', text: '+ Add level', onclick: () => { s.more = (Array.isArray(s.more) ? s.more : []).concat([{ column: '', desc: false }]); changed(true) } }),
+            h('div', { class: 'help', text: 'Numbers come first (smallest to largest), then text (A to Z), then TRUE / FALSE. Blank cells are always last. Rows that are equal keep the order they had.' }))
     }
 
     function formDedupe(s) {
@@ -669,7 +962,8 @@
         return h('div', null,
             h('p', { class: 'intro', text: 'Turns columns into rows. Each unpivoted cell becomes one row with the old column name (Attribute) and its value. Useful for month or year columns.' }),
             frow('Mode', selectEl([['other', 'Unpivot OTHER columns (tick the columns to keep)'], ['selected', 'Unpivot SELECTED columns (tick the columns to unpivot)']], s.mode, v => { s.mode = v; changed(true) })),
-            frowTop(s.mode === 'other' ? 'Keep these columns' : 'Unpivot these', checkList(cols, s.columns || [], next => { s.columns = next; changed(true) })),
+            frowTop(s.mode === 'other' ? 'Keep these columns' : 'Unpivot these', checkList(cols, s.columns || [], next => { s.columns = next; changed(true) },
+                s.mode === 'other' ? null : { numbers: numericCols() })),
             frow('Attribute name', textEl(s.attrName, v => { s.attrName = v; changed(false) }, { placeholder: 'Attribute' })),
             frow('Value name', textEl(s.valueName, v => { s.valueName = v; changed(false) }, { placeholder: 'Value' })),
             frow('', checkEl('Skip blank cells', s.skipBlank !== false, v => { s.skipBlank = v; changed(true) })))
@@ -683,11 +977,12 @@
         return checkList(columnsBefore(), s.columns || [], next => { s.columns = next; changed(true) }, opt)
     }
 
-    // columns that have at least one number in them
+    // columns that have at least one number in them (kept per table: it is asked for on every redraw)
     function numericCols() {
         const t = inputTable()
         if (!t) return []
-        return t.columns.filter((c, j) => t.rows.some(r => typeof r[j] === 'number'))
+        const i = tableInfo(t)
+        return (i.numeric || (i.numeric = t.columns.filter((c, j) => t.rows.some(r => typeof r[j] === 'number')))).slice()
     }
 
     // Delimiter / separator picker: a list of common ones plus a box to type any text.
@@ -714,7 +1009,7 @@
     function formGroupBy(s) {
         const cols = columnsBefore()
         if (!Array.isArray(s.aggs)) s.aggs = []
-        const tbl = h('table', { class: 'keys' })
+        const tbl = h('table', { class: 'keys gb' })
         tbl.appendChild(h('tr', null, h('td', { class: 'muted small', text: 'Operation' }), h('td', { class: 'muted small', text: 'Of column' }),
             h('td', { class: 'muted small', text: 'New column name' }), h('td')))
         s.aggs.forEach((a, i) => {
@@ -729,7 +1024,9 @@
             h('p', { class: 'intro', text: 'Makes one row for each group of rows that have the same values in the ticked columns, with the summaries you choose. Example: group by Area, Sum of Qty. Tick columns under "Also keep" you want to see too, like Description or Unit.' }),
             frowTop('Group by', h('div', null,
                 checkList(cols, s.groupBy || [], next => { s.groupBy = next; changed(true) }),
-                h('div', { class: 'help', text: 'Tick none to get one total row for the whole table.' }))),
+                h('div', { class: 'help', text: 'Tick none to get one total row for the whole table.' }),
+                checkEl('Ignore upper / lower case', !!s.ignoreCase, v => { if (v) s.ignoreCase = true; else delete s.ignoreCase; changed(true) },
+                    'With a tick, "M2" and "m2" are one group (the first way of writing found is shown). Without it they are two groups.'))),
             frowTop('New columns', h('div', null, tbl,
                 h('button', { class: 'link', text: '+ Add another summary', onclick: () => { s.aggs.push({ name: '', op: 'sum', column: '' }); changed(true) } }))),
             frowTop('Many at once', groupMany(s, cols)),
@@ -747,7 +1044,7 @@
         return h('div', { class: 'box' },
             h('div', { class: 'row' }, selectEl(opts(E.GROUP_OPS).filter(o => o[0] !== 'rows'), qa.op, v => { qa.op = v }),
                 h('span', { class: 'muted', text: 'of each ticked column' + (nums.length ? ' (number columns)' : '') + ':' })),
-            checkList(list, qa.cols, next => { qa.cols = next; renderForm() }),
+            checkList(list, qa.cols, next => { qa.cols = next; renderForm() }, { numbers: nums }),
             h('button', {
                 text: 'Add ' + qa.cols.length + ' summar' + (qa.cols.length === 1 ? 'y' : 'ies'), disabled: !qa.cols.length,
                 onclick: () => {
@@ -825,8 +1122,26 @@
             s.to === 'date' ? frow('Dates are typed as', selectEl([['dmy', 'Day / month / year (31/12/2024)'], ['mdy', 'Month / day / year (12/31/2024)']],
                 s.dateOrder === 'mdy' ? 'mdy' : 'dmy', v => { s.dateOrder = v; changed(true) })) : null,
             frow('Bad values', selectEl([['keep', 'Keep them as they are'], ['blank', 'Make the cell blank']], s.onError === 'blank' ? 'blank' : 'keep', v => { s.onError = v; changed(true) })),
-            frowTop('Columns', colsList(s)),
-            bad ? h('div', { class: 'msg warn', text: bad + ' cell(s) cannot be changed to ' + String(E.TYPES[s.to]).toLowerCase() + '.' }) : null)
+            frowTop('Columns', colsList(s, s.to === 'text' || s.to === 'date' ? null : { numbers: numericCols() })),
+            bad ? h('div', { class: 'msg warn', id: 'ctBad' }, bad + ' cell(s) cannot be changed to ' + String(E.TYPES[s.to]).toLowerCase() + '. ',
+                h('button', { class: 'link', id: 'ctShow', text: 'Show these rows', title: 'Show only the rows that have such a cell in the preview (this adds no step)', onclick: () => showBadCells(s) })) : null)
+    }
+
+    // "Show these rows": the preview shows only the rows of the table BEFORE this step that have a cell that cannot be changed.
+    // Nothing is added to the query. It ends with "Clear", or when another step is picked.
+    function badCellFilter(s) {
+        const t = inputTable()
+        if (!t || !s || s.type !== 'changetype') return null
+        const cells = E.changeTypeBadCells(t, s, 20000)
+        if (!cells.length) return null
+        const rows = [], seen = {}, mark = {}
+        cells.forEach(c => { if (!seen[c[0]]) { seen[c[0]] = true; rows.push(c[0]) } mark[c[0] + ',' + c[1]] = true })
+        return { sel: S.sel, rows: rows, mark: mark, what: 'a cell that cannot be changed to ' + String(E.TYPES[s.to]).toLowerCase() }
+    }
+    function showBadCells(s) {
+        S.pvFilter = badCellFilter(s)
+        if (S.pvFilter) S.pvFilter.before = true
+        renderPreview()
     }
 
     function formExtract(s) {
@@ -856,8 +1171,7 @@
             frow('Operation', selectEl(opts(E.MATH_OPS), op, v => { s.op = v; changed(true) })),
             op === 'abs' ? null : frow(isRound ? 'Decimal places' : 'Number', textEl(s.value, v => { s.value = v; changed(false) }, { style: 'width:100px' }),
                 isRound ? h('span', { class: 'help', text: '0 = whole numbers, 2 = two decimals, -3 = to the nearest 1000' }) : null),
-            frowTop('Columns', h('div', null, colsList(s),
-                numeric.length ? h('button', { class: 'link small', text: 'Tick all number columns', onclick: () => { s.columns = numeric.slice(); changed(true) } }) : null)))
+            frowTop('Columns', h('div', null, colsList(s, { numbers: numeric }))))
     }
 
     function formRemoveCols(s) {
@@ -955,7 +1269,7 @@
         refresh()
         return h('div', null,
             h('p', { class: 'intro', text: 'Sets how the numbers in the ticked columns look on the output sheet, like the Number tab of Format Cells in WPS. The values stay the same (except Text, which turns them into text).' }),
-            frowTop('Columns', colsList(s)),
+            frowTop('Columns', colsList(s, cat === 'text' ? null : { numbers: numericCols() })),
             h('div', { class: 'nf' }, cats,
                 h('div', { class: 'nf-right' },
                     h('div', { class: 'nf-title', text: 'Sample' }), sampleBox,
@@ -1022,17 +1336,297 @@
             frow('Position', selectEl([['first', 'First column'], ['last', 'Last column']], s.position === 'last' ? 'last' : 'first', v => { s.position = v; changed(true) })))
     }
 
+    // ---------- 2.1 forms: compare, running total / rank, check rules, clean column names ----------
+
+    function formCompare(s) {
+        const fresh = S.guessKeys === s
+        if (!s.source) {
+            // the second table: start with another sheet than the one this query reads
+            const sheets = IO.listSheets(wb()), mine = S.query.source && S.query.source.type === 'range' ? S.query.source.sheet : ''
+            s.source = { type: 'range', sheet: sheets.filter(n => n !== mine)[0] || sheets[0] || '', address: '' }
+        }
+        if (!Array.isArray(s.leftKeys)) s.leftKeys = ['']
+        if (!Array.isArray(s.rightKeys)) s.rightKeys = ['']
+        const leftCols = columnsBefore()
+        const r = tryResolve(s.source)
+        const rightCols = r.table ? r.table.columns : []
+        // right after the step was added or the second table changed: guess the key columns ("Item No" = "item_no")
+        // (not after Undo, so Undo is not undone again)
+        if (fresh && leftCols.length) {
+            S.guessKeys = null
+            if (rightCols.length) {
+                if (!s.leftKeys.some(Boolean) && !s.rightKeys.some(Boolean)) {
+                    const g = E.suggestJoinKeys(leftCols, rightCols)
+                    if (g) { s.leftKeys = [g.left]; s.rightKeys = [g.right]; S.autoKeys = s }
+                } else s.leftKeys.forEach((k, i) => { // keys picked by hand: find the same column in the new second table
+                    if (!k || s.rightKeys[i]) return
+                    const m = E.matchColumns(rightCols, [k], 'smart')[0]
+                    if (m.to !== null) s.rightKeys[i] = m.to
+                })
+            }
+            setTimeout(() => changed(true), 0) // the second table was filled in above: calculate again
+        }
+        const keys = h('table', { class: 'keys' })
+        keys.appendChild(h('tr', null, h('td', { class: 'muted small', text: 'This table' }), h('td'), h('td', { class: 'muted small', text: 'Second table' })))
+        const n = Math.max(s.leftKeys.length, s.rightKeys.length, 1)
+        for (let i = 0; i < n; i++) {
+            keys.appendChild(h('tr', null,
+                h('td', null, selectEl(leftCols, s.leftKeys[i] || '', v => {
+                    s.leftKeys[i] = v
+                    if (!s.rightKeys[i]) { // helpful default: the same name in the second table
+                        const m = E.matchColumns(rightCols, [v], 'smart')[0]
+                        if (m.to !== null) s.rightKeys[i] = m.to
+                    }
+                    changed(true)
+                }, '(column)')),
+                h('td', { text: '=' }),
+                h('td', null, selectEl(rightCols, s.rightKeys[i] || '', v => { s.rightKeys[i] = v; changed(true) }, '(column)')),
+                h('td', null, n > 1 ? h('button', { class: 'icon danger', text: '✕', title: 'Remove this key', onclick: () => { s.leftKeys.splice(i, 1); s.rightKeys.splice(i, 1); changed(true) } }) : null)))
+        }
+        const keyBox = h('div', null, keys,
+            h('button', { class: 'link', text: '+ Add another key column', onclick: () => { s.leftKeys.push(''); s.rightKeys.push(''); changed(true) } }),
+            h('div', { class: 'help', text: 'The key says which rows are the same item in both tables, for example Item. Use two keys (Section and Item) when an item number is used again in another section.' }))
+
+        let colsPart = h('span', { class: 'muted', text: 'Pick the second table first.' })
+        if (r.table) {
+            const pairs = E.comparePairs(leftCols, rightCols, s.leftKeys, s.rightKeys)
+            const can = pairs.filter(p => p.other !== null).map(p => p.column)
+            const chosen = Array.isArray(s.columns) ? s.columns.filter(c => can.indexOf(c) >= 0) : can
+            const alike = pairs.filter(p => p.other !== null && p.column !== p.other)
+            const lone = pairs.filter(p => p.other === null).map(p => p.column)
+            const taken = pairs.map(p => p.other).concat(s.rightKeys)
+            const extra = rightCols.filter(c => taken.indexOf(c) < 0)
+            const one = x => String(x).replace(/\s+/g, ' ')
+            colsPart = h('div', null,
+                // all ticked = "all columns that are in both tables", also columns that come later
+                checkList(can, chosen, next => { s.columns = next.length === can.length ? null : next; changed(true) }),
+                alike.length ? h('div', { class: 'help', text: 'Other name in the second table: ' + alike.map(p => one(p.column) + ' = ' + one(p.other)).join(', ') + '.' }) : null,
+                lone.length ? h('div', { class: 'help', text: 'Not in the second table, so not compared: ' + lone.map(one).join(', ') + '.' }) : null,
+                extra.length ? h('div', { class: 'help', text: 'Only in the second table, so left out: ' + extra.map(one).join(', ') + '.' }) : null)
+        }
+        const counts = liveBox(() => {
+            const info = resultInfo()
+            if (!info || info.changed === undefined) return null
+            return [h('div', { class: 'msg info countline', title: 'Counted over all rows, also the rows that are not shown' },
+                h('b', { text: nf(info.changed) }), ' changed · ', h('b', { text: nf(info.added) }), ' added · ',
+                h('b', { text: nf(info.removed) }), ' removed · ', h('b', { text: nf(info.same) }), ' same'),
+            info.dupKeys ? h('div', { class: 'msg warn', text: nf(info.dupKeys) + (info.dupKeys === 1 ? ' key is' : ' keys are') + ' used by more than one row (for example ' + info.dupExample +
+                '). Such rows are paired in order: the 1st with the 1st, the 2nd with the 2nd. Add a key column to make every key different.' }) : null]
+        })
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Compares this table with another version of it and shows what changed: rows that were added, removed or changed, with the old and the new value. Example: compare BQ revision 2 with revision 1 by Item, to see every rate, quantity and amount that is different.' }),
+            frow('Second table', sourcePicker(s.source, full => {
+                s.columns = null
+                if (full) { // another table: its key columns are found again
+                    s.rightKeys = (s.rightKeys || []).map(() => '')
+                    if (S.autoKeys === s) s.leftKeys = (s.leftKeys || []).map(() => '')
+                    S.guessKeys = s
+                }
+                changed(full)
+            })),
+            r.error ? h('div', { class: 'msg error', text: r.error }) : null,
+            frow('This table is', selectEl([['new', 'the NEW version (second table = old)'], ['old', 'the OLD version (second table = new)']], s.side === 'old' ? 'old' : 'new', v => { s.side = v; changed(true) })),
+            frowTop('Match rows by', keyBox),
+            counts,
+            frowTop('Columns to compare', colsPart),
+            frow('Count as the same', checkEl('Upper / lower case (M2 = m2)', !!s.ignoreCase, v => { s.ignoreCase = v; changed(true) }),
+                checkEl('Extra spaces', !!s.ignoreSpaces, v => { s.ignoreSpaces = v; changed(true) })),
+            frow('Number tolerance', textEl(s.tolerance === undefined ? 0.005 : s.tolerance, v => { s.tolerance = v; typed() }, { class: 'w-val' }),
+                h('span', { class: 'help', text: 'Numbers this close count as the same. Text numbers like "1,200.50" are read as numbers.' })),
+            frow('Show', selectEl([['changes', 'Only rows that are Added, Removed or Changed'], ['all', 'All rows (also the rows that are the Same)']], s.show === 'all' ? 'all' : 'changes', v => { s.show = v; changed(true) })),
+            frow('Layout', selectEl([['side', 'Columns: X (old), X (new), X (diff)'], ['text', 'One cell: old → new']], s.layout === 'text' ? 'text' : 'side', v => { s.layout = v; changed(true) })),
+            frow('Status column name', textEl(s.statusName, v => { s.statusName = v; typed() }, { placeholder: 'Status' })),
+            h('div', { class: 'help', text: 'The rows are in the order of the new table. A removed row comes after the row that was above it in the old table, so it stays in its section. "(diff)" is new minus old; a missing side counts as 0, so the column adds up to the total change.' }))
+    }
+
+    const WINDOW_EXAMPLE = {
+        runtotal: '10, 20, 5 gives 10, 30, 35. Blank cells count as 0.',
+        runcount: 'Gives 1, 2, 3… and starts again at 1 for each group.',
+        pcttotal: '10, 30, 60 gives 10%, 30%, 60%: each row as a part of the whole table.',
+        pctgroup: 'Each row as a part of the total of its own group (tick the group columns below).',
+        cumpct: '10, 30, 60 gives 10%, 40%, 100%: the running total as a part of the total.',
+        rankdesc: '50, 80, 80, 20 gives 3, 1, 1, 4. Equal values share a rank. Blank cells get no rank.',
+        rankasc: '50, 80, 80, 20 gives 2, 3, 3, 1. Equal values share a rank. Blank cells get no rank.',
+        diff: '10, 15, 12 gives blank, 5, -3.',
+        pctchange: '100, 110, 99 gives blank, 10%, -10%.',
+        prev: 'A, B, C gives blank, A, B: the value of the row above.',
+        next: 'A, B, C gives B, C, blank: the value of the row below.',
+        movavg: 'With 3 rows: the average of this row and the 2 rows above it.'
+    }
+
+    function formWindow(s) {
+        const cols = columnsBefore()
+        const op = s.op || 'runtotal'
+        const groups = (s.groupBy || []).filter(c => cols.indexOf(c) >= 0)
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Adds a column that is calculated down the rows: a running total, a rank, the % of the total, the change from the row above… It can start again for each group. Example: running total of Amount, starting again for each Section.' }),
+            frow('Calculation', selectEl(opts(E.WINDOW_OPS), op, v => { s.op = v; changed(true) })),
+            h('div', { class: 'help', text: 'Example: ' + WINDOW_EXAMPLE[op] }),
+            op === 'runcount' ? null : frow('Of column', selectEl(cols, s.column, v => { s.column = v; changed(true) }, '(pick a column)')),
+            op === 'movavg' ? frow('Number of rows', textEl(s.n === undefined ? 3 : s.n, v => { s.n = v; typed() }, { class: 'w-val' })) : null,
+            frowTop('Start again for each', h('div', null,
+                checkList(cols, groups, next => { s.groupBy = next; changed(true) }),
+                h('div', { class: 'help', text: 'Tick none to go down the whole table. Tick Section to start again in every section.' }))),
+            frow('New column name', textEl(s.name, v => { s.name = v; typed() }, { placeholder: E.windowName(s) })),
+            h('div', { class: 'help', text: 'The rows are used in the order they have now: add a Sort step before this one if needed. Numbers typed as text ("1,200.50") are read as numbers.' }))
+    }
+
+    // Small tick buttons for the columns inside a rule (they take less room than a list)
+    function chipTicks(all, chosen, onChange) {
+        const box = h('div', { class: 'chips ticks' })
+        const one = x => String(x).replace(/\s+/g, ' ')
+        all.concat(chosen.filter(c => all.indexOf(c) < 0)).forEach(c => {
+            const on = chosen.indexOf(c) >= 0, gone = all.indexOf(c) < 0
+            box.appendChild(h('button', {
+                class: 'chip' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', title: gone ? 'This column is not in the table now. Click to take it out.' : c,
+                text: (on ? '✓ ' : '') + one(c) + (gone ? ' (missing)' : ''),
+                onclick: () => onChange(on ? chosen.filter(x => x !== c) : all.filter(x => x === c || chosen.indexOf(x) >= 0))
+            }))
+        })
+        if (!box.childNodes.length) box.appendChild(h('span', { class: 'muted', text: 'No columns.' }))
+        return box
+    }
+
+    function formValidate(s) {
+        const cols = columnsBefore(), t = inputTable()
+        if (!Array.isArray(s.rules)) s.rules = []
+        const guess = re => cols.filter(c => re.test(String(c).replace(/\s+/g, ' ')))[0] || ''
+        // a new rule of a kind; it keeps the column(s) of the rule it replaces
+        const makeRule = (kind, old) => {
+            old = old || {}
+            const oldCols = Array.isArray(old.columns) ? old.columns : (old.column ? [old.column] : [])
+            switch (kind) {
+                case 'range': return { kind: kind, column: oldCols[0] || '', min: '', max: '' }
+                case 'oneof': return { kind: kind, column: oldCols[0] || '', values: [] }
+                case 'product': return { kind: kind, a: guess(/qty|quantity/i), b: guess(/rate|price/i), result: guess(/amount|amt|total/i), tolerance: 0.01 }
+                case 'sum': return { kind: kind, columns: [], result: '', tolerance: 0.01 }
+            }
+            return { kind: kind, columns: old.kind === 'sum' ? [] : oldCols }
+        }
+        const colSel = (r, key, ph) => selectEl(cols, r[key] || '', v => { r[key] = v; changed(true) }, ph || '(column)')
+        const tolRow = r => h('div', { class: 'row' }, h('span', { class: 'muted small', text: 'Allow a difference of' }),
+            textEl(r.tolerance === undefined ? 0.01 : r.tolerance, v => { r.tolerance = v; typed() }, { class: 'w-val' }))
+        const box = h('div', { class: 'rules checks' })
+        s.rules.forEach((r, i) => {
+            let body
+            switch (r.kind) {
+                case 'range':
+                    body = [colSel(r, 'column'), h('div', { class: 'row' }, h('span', { class: 'muted small', text: 'from' }),
+                        textEl(r.min, v => { r.min = v; typed() }, { class: 'w-val', placeholder: 'no limit' }), h('span', { class: 'muted small', text: 'to' }),
+                        textEl(r.max, v => { r.max = v; typed() }, { class: 'w-val', placeholder: 'no limit' }))]
+                    break
+                case 'oneof':
+                    body = [colSel(r, 'column'),
+                        textEl((r.values || []).join(', '), v => { r.values = v.split(',').map(x => x.trim()).filter(x => x !== ''); typed() },
+                            { class: 'w-full', placeholder: 'Allowed values, with commas: M2, M3, No' }),
+                        r.column && t ? h('button', { class: 'link small', text: 'Use the values that are in the column now', onclick: () => {
+                            r.values = E.distinctValues(t, r.column, 60).values.filter(x => !E.isBlank(x.value)).map(x => String(x.value).trim())
+                            changed(true)
+                        } }) : null]
+                    break
+                case 'product':
+                    body = [h('div', { class: 'row eq' }, colSel(r, 'a', '(column A)'), h('span', { text: '×' }), colSel(r, 'b', '(column B)')),
+                        h('div', { class: 'row eq' }, h('span', { text: '=' }), colSel(r, 'result', '(result column)')), tolRow(r)]
+                    break
+                case 'sum':
+                    body = [chipTicks(cols, r.columns || [], next => { r.columns = next; changed(true) }),
+                        h('div', { class: 'row eq' }, h('span', { class: 'muted small', text: 'add up to' }), colSel(r, 'result', '(result column)')), tolRow(r)]
+                    break
+                default:
+                    body = [chipTicks(cols, r.columns || [], next => { r.columns = next; changed(true) }),
+                        r.kind === 'unique' && (r.columns || []).length > 1 ? h('div', { class: 'help', text: 'The ticked columns together must not repeat.' }) : null]
+            }
+            box.appendChild(h('div', { class: 'rule' },
+                h('div', { class: 'row' }, h('b', { class: 'kw', text: String(i + 1) }),
+                    selectEl(opts(E.VALIDATE_KINDS), r.kind, v => { s.rules[i] = makeRule(v, r); changed(true) }),
+                    h('span', { class: 'grow' }),
+                    h('button', { class: 'icon danger', text: '✕', title: 'Remove this rule', onclick: () => { s.rules.splice(i, 1); changed(true) } })),
+                body))
+        })
+        const counts = liveBox(() => {
+            const info = resultInfo()
+            if (!info || info.total === undefined) return null
+            return [h('div', { class: 'msg countline ' + (info.bad ? 'warn' : 'ok'), text: info.bad ?
+                nf(info.bad) + ' of ' + nf(info.total) + (info.bad === 1 ? ' rows has a problem' : ' rows have a problem') :
+                'No problems: all ' + nf(info.total) + ' rows pass the rules' }),
+            info.samples.length ? h('div', { class: 'issues small' }, info.samples.slice(0, 3).map(x => h('div', { title: x.text }, h('b', { text: 'Row ' + nf(x.row) + ': ' }), x.text))) : null]
+        })
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Checks every row against your rules and writes what is wrong in a new column. A blank cell means the row is fine. No formulas needed. Example: Amount must be Qty × Rate, Unit must not be blank, Item must not repeat.' }),
+            counts,
+            frowTop('Rules', h('div', null, box,
+                h('button', { class: 'link', text: '+ Add a rule', onclick: () => { s.rules.push(makeRule('notblank')); changed(true) } }))),
+            frow('Name of the new column', textEl(s.name, v => { s.name = v; typed() }, { placeholder: 'Issues' })),
+            frow('Keep', selectEl([['all', 'All rows'], ['bad', 'Only rows with a problem'], ['good', 'Only rows without a problem']], s.only || 'all', v => { s.only = v; changed(true) })),
+            h('div', { class: 'help', text: 'Numbers typed as text ("1,200.50", "RM 50") are read as numbers. In "A × B" a row is skipped when one of the three cells is blank. Row numbers in the messages are the row numbers before this step.' }))
+    }
+
+    function formCleanNames(s) {
+        const cols = columnsBefore()
+        const after = E.cleanColumnNames(cols, s)
+        const show = x => String(x).replace(/\r\n|\r|\n/g, '⏎')
+        const tbl = h('table', { class: 'keys names' })
+        let n = 0
+        cols.forEach((c, i) => {
+            if (c === after[i]) return
+            n++
+            tbl.appendChild(h('tr', null, h('td', { class: 'old', text: show(c), title: c }), h('td', { class: 'muted', text: '→' }), h('td', { text: show(after[i]), title: after[i] })))
+        })
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Tidies all column names in one go. Example: "PODIUM⏎(Qty) " (with a line break and a space at the end) becomes "PODIUM (Qty)". Two columns never get the same name.' }),
+            frow('Clean', checkEl('Line breaks become a space', s.lineBreaks !== false, v => { s.lineBreaks = v; changed(true) }),
+                checkEl('Remove extra spaces', s.spaces !== false, v => { s.spaces = v; changed(true) }),
+                checkEl('Remove symbols', !!s.symbols, v => { s.symbols = v; changed(true) }, 'Removes every character that is not a letter, a digit, a space or one of _ - ( ) % /')),
+            frow('Letters', selectEl([['keep', 'Keep as they are'], ['proper', 'Capitalize Each Word'], ['upper', 'UPPER CASE'], ['lower', 'lower case']], s.case || 'keep', v => { s.case = v; changed(true) })),
+            frowTop(n ? nf(n) + (n === 1 ? ' name changes' : ' names change') : 'Names', n ? tbl : h('span', { class: 'muted', text: 'No name changes: the names are clean already.' })),
+            h('div', { class: 'help', text: 'Steps after this one must use the new names. Put this step near the top, right after the source.' }))
+    }
+
+
     // ---------- steps list ----------
+
+    // What a step did to the table: "240 → 12 rows", "+1 column". Shown small under the step.
+    function impact(i) {
+        const sn = S.res && S.res.snapshots
+        if (!sn || !sn[i]) return null
+        const t = sn[i]
+        if (i === 0) return { text: t.rows.length + ' rows · ' + t.columns.length + ' columns', title: 'The source has ' + t.rows.length + ' rows and ' + t.columns.length + ' columns' }
+        const p = sn[i - 1]
+        if (!p) return null
+        const dr = t.rows.length - p.rows.length, dc = t.columns.length - p.columns.length
+        const parts = []
+        if (dr) parts.push(p.rows.length + ' → ' + t.rows.length + ' rows')
+        if (dc) parts.push((dc > 0 ? '+' : '−') + Math.abs(dc) + ' column' + (Math.abs(dc) === 1 ? '' : 's'))
+        if (!parts.length) {
+            if (S.query.steps[i - 1] && S.query.steps[i - 1].disabled) return null
+            parts.push('same size')
+        }
+        const lost = dr < 0 && p.rows.length > 0 && t.rows.length === 0
+        return { text: parts.join(' · '), warn: lost, title: 'Before this step: ' + p.rows.length + ' rows × ' + p.columns.length + ' columns. After: ' + t.rows.length + ' × ' + t.columns.length + '.' + (lost ? ' This step removed every row.' : '') }
+    }
 
     function renderSteps() {
         const ol = document.getElementById('steps')
         ol.innerHTML = ''
         const res = S.res || {}
         const item = (i, label, sum, bad, skipped, off) => {
-            const li = h('li', { class: (S.sel === i ? 'sel' : '') + (bad ? ' bad' : '') + (skipped ? ' skipped' : '') + (off ? ' off' : '') },
+            const imp = impact(i)
+            const li = h('li', { class: (S.sel === i ? 'sel' : '') + (bad ? ' bad' : '') + (skipped ? ' skipped' : '') + (off ? ' off' : ''), tabindex: '0',
+                'aria-label': (i === 0 ? 'Source' : 'Step ' + i + ': ' + label) + (S.sel === i ? ' (selected)' : '') },
                 h('span', { class: 'num', text: i === 0 ? '•' : String(i) }),
-                h('div', { class: 'txt' }, h('div', { class: 'lbl', text: label }), h('div', { class: 'sum', text: sum, title: sum })))
-            li.addEventListener('click', () => { S.sel = i; renderSteps(); renderForm(); renderPreview() })
+                h('div', { class: 'txt' }, h('div', { class: 'lbl', text: label }), h('div', { class: 'sum', text: sum, title: sum }),
+                    imp ? h('div', { class: 'imp' + (imp.warn ? ' warn' : ''), text: imp.text, title: imp.title }) : null))
+            const pick = () => { S.sel = i; S.pvFilter = null; renderSteps(); renderForm(); renderPreview() }
+            li.addEventListener('click', pick)
+            li.addEventListener('keydown', ev => {
+                if (ev.target !== li) return
+                if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(); const x = document.querySelector('#steps li.sel'); if (x) x.focus() }
+                else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+                    ev.preventDefault()
+                    const all = document.querySelectorAll('#steps li'), k = Math.max(0, Math.min(all.length - 1, i + (ev.key === 'ArrowDown' ? 1 : -1)))
+                    if (all[k]) all[k].focus()
+                }
+            })
             return li
         }
         ol.appendChild(item(0, 'Source', E.sourceLabel(S.query.source), res.errorStep === -1, false))
@@ -1041,6 +1635,7 @@
                 res.errorStep !== null && res.errorStep !== undefined && res.errorStep < k, !!s.disabled)
             const tools = h('div', { class: 'tools' },
                 h('button', { text: s.disabled ? '○' : '●', title: s.disabled ? 'Turn this step on' : 'Turn this step off (keep it, but skip it)',
+                    'aria-label': s.disabled ? 'Turn step ' + (k + 1) + ' on' : 'Turn step ' + (k + 1) + ' off',
                     onclick: ev => { ev.stopPropagation(); s.disabled = !s.disabled; if (!s.disabled) delete s.disabled; changed(true) } }),
                 h('button', { text: '↑', title: 'Move up', disabled: k === 0, onclick: ev => { ev.stopPropagation(); move(k, -1) } }),
                 h('button', { text: '↓', title: 'Move down', disabled: k === S.query.steps.length - 1, onclick: ev => { ev.stopPropagation(); move(k, 1) } }),
@@ -1078,6 +1673,7 @@
         if (type === 'append' && !step.sources.length) step.sources.push({ type: 'range', sheet: '', address: '' })
         if (type === 'conditional') step.name = E.uniqueName(cols, step.name || 'Result')
         if (type === 'merge') S.guessKeys = step
+        if (type === 'compare') S.guessKeys = step
         const at = S.sel // insert after the selected item
         S.query.steps.splice(at, 0, step)
         S.sel = at + 1
@@ -1115,7 +1711,7 @@
                 let any = false
                 g.items.forEach((b, k) => {
                     const t = g.types[k]
-                    const hit = !q || (E.STEP_LABELS[t] + ' ' + STEP_HELP[t] + ' ' + t).toLowerCase().indexOf(q) >= 0
+                    const hit = !q || searchRank(t, q) > 0
                     const vis = q ? hit : isOpen(gi)
                     b.classList.toggle('hidden', !vis)
                     if (hit) any = true
@@ -1124,15 +1720,31 @@
                 g.head.classList.toggle('hidden', !!q && !any)
             })
             tpl.classList.toggle('hidden', !!q) // templates show when not searching
+            none.classList.toggle('hidden', !q || groups.some(g => g.types.some(t => searchRank(t, q) > 0)))
         }
+        // 3 = the name starts with the text, 2 = the name has it, 1 = the help text or another word people use for it has it
+        function searchRank(t, q) {
+            const label = String(E.STEP_LABELS[t]).toLowerCase()
+            if (label.indexOf(q) === 0) return 3
+            if (label.indexOf(q) > 0) return 2
+            return (STEP_HELP[t] + ' ' + t + ' ' + (STEP_WORDS[t] || '')).toLowerCase().indexOf(q) >= 0 ? 1 : 0
+        }
+        const none = h('div', { class: 'mnone muted hidden', text: 'No step found. Try another word, for example: join, total, split, blank, date.' })
+        m.appendChild(none)
         const tpl = h('div', { class: 'tpl' })
         m.appendChild(tpl)
         search.addEventListener('input', show)
         search.addEventListener('keydown', ev => {
             if (ev.key === 'Escape') { m.classList.add('hidden'); return }
             if (ev.key !== 'Enter') return
-            const first = m.querySelector('button.mi:not(.hidden)')
-            if (first) first.click()
+            // the best match: a step whose NAME has the text comes before one that only mentions it. No match: nothing happens.
+            const q = search.value.trim().toLowerCase()
+            let best = null, rank = 0
+            Array.prototype.forEach.call(m.querySelectorAll('button.mi[data-type]:not(.hidden)'), b => {
+                const r = q ? searchRank(b.getAttribute('data-type'), q) : 1
+                if (r > rank) { rank = r; best = b }
+            })
+            if (best) best.click()
         })
         show()
         document.getElementById('btnAdd').onclick = ev => {
@@ -1142,6 +1754,9 @@
             if (!m.classList.contains('hidden')) { search.value = ''; show(); renderTemplates(tpl); try { search.focus() } catch (e) { /* ignore */ } }
         }
         document.addEventListener('click', ev => { if (!m.contains(ev.target)) m.classList.add('hidden') })
+        document.addEventListener('keydown', ev => {
+            if (ev.key === 'Escape' && !m.classList.contains('hidden')) { m.classList.add('hidden'); try { document.getElementById('btnAdd').focus() } catch (e) { /* ignore */ } }
+        })
     }
 
     // ---------- step templates (saved on this computer) ----------
@@ -1156,13 +1771,22 @@
     function storeTemplates(list) {
         try { window.localStorage.setItem(TPL_KEY, JSON.stringify(list)); return true } catch (e) { return false }
     }
+    // Put ready-made steps after the selected step, as ONE change (one Undo), and select the last of them.
+    function addSteps(list) {
+        const steps = JSON.parse(JSON.stringify(list || []))
+        if (!steps.length) return 0
+        flushPending()
+        S.query.steps.splice.apply(S.query.steps, [S.sel, 0].concat(steps))
+        S.sel = S.sel + steps.length
+        S.pvFilter = null
+        changed(true)
+        return steps.length
+    }
     function useTemplate(t) {
         const steps = JSON.parse(JSON.stringify(t.steps || []))
         if (!steps.length) return
-        S.query.steps.splice.apply(S.query.steps, [S.sel, 0].concat(steps))
-        S.sel = S.sel + steps.length
         document.getElementById('addMenu').classList.add('hidden')
-        changed(true)
+        addSteps(steps)
         status('Added ' + steps.length + ' step(s) from template "' + t.name + '". Steps with a red mark need a column picked: click them.', 'ok')
     }
     function renderTemplates(box) {
@@ -1181,7 +1805,7 @@
                     const gone = list.splice(i - BUILTIN_TEMPLATES.length, 1)[0]
                     storeTemplates(list)
                     renderTemplates(box)
-                    PQ.shell.toast('Deleted template "' + gone.name + '"', '', 'Undo', () => { const l = savedTemplates(); l.push(gone); storeTemplates(l) })
+                    PQ.shell.toast('Deleted template "' + gone.name + '"', '', 'Undo', () => { const l = savedTemplates(); l.push(gone); storeTemplates(l); renderTemplates(box) })
                 }
             }))
             box.appendChild(row)
@@ -1250,6 +1874,8 @@
     function bindUndo() {
         S.hist = []
         S.hpos = -1
+        if (S.draftHist && S.draftHist.hist && S.draftHist.hist.length) { S.hist = S.draftHist.hist; S.hpos = Math.min(S.draftHist.hpos, S.hist.length - 1) }
+        S.draftHist = null
         recordHistory()
         const u = document.getElementById('btnUndo'), r = document.getElementById('btnRedo')
         if (u) u.onclick = undo
@@ -1278,6 +1904,17 @@
         const box = h('div', { class: 'msg error errhelp' },
             h('div', { class: 'why' }, h('b', { text: where + ': ' }), help.reason),
             h('div', { class: 'tech small', text: 'Message: ' + S.res.error }))
+        // the missing column existed earlier: say which step took it away
+        const eo = S.res.errorObj
+        if (eo && eo.code === 'nocolumn' && stepIndex > 0 && !/second table/.test(String(S.res.error))) {
+            let k = -1
+            for (let i = stepIndex; i >= 0 && k < 0; i--) if (S.res.snapshots[i] && E.findColumn(S.res.snapshots[i].columns, eo.column) >= 0) k = i
+            if (k >= 0 && k < stepIndex) {
+                const st = S.query.steps[k]
+                help.reason = 'This step uses the column "' + eo.column + '". It existed until step ' + (k + 1) + ' (' + (E.STEP_LABELS[st.type] || st.type) + '), which removed or renamed it.'
+                help.fixes.splice(Math.max(0, help.fixes.length - 1), 0, { label: 'Go to step ' + (k + 1), kind: 'goto', step: k + 1 })
+            }
+        }
         const fixes = help.fixes.filter(f => !(inForm && (f.kind === 'form' || (f.kind === 'source' && (stepIndex < 0 || step.type === 'append' || step.type === 'merge')))))
         if (fixes.length) {
             box.appendChild(h('div', { class: 'row fixes' }, h('span', { class: 'small', text: 'Fix:' }),
@@ -1287,6 +1924,7 @@
     }
     function applyFix(f, stepIndex) {
         const step = stepIndex >= 0 ? S.query.steps[stepIndex] : null
+        if (f.kind === 'goto') { setForm(false); selectStep(f.step); return }
         S.sel = stepIndex + 1
         if (f.kind === 'column' && step) {
             const n = E.replaceColumnRefs(step, f.from, f.to, f.side)
@@ -1315,10 +1953,13 @@
         const items = [
             ['Sort A → Z', () => go('sort', { column: col, desc: false })],
             ['Sort Z → A', () => go('sort', { column: col, desc: true })],
-            ['Filter…', () => go('filter', { column: col, op: 'eq', value: '' }, true)]
+            ['Filter…', () => go('filter', filterStart(col))]
         ]
         if (cellValue !== undefined) {
-            const v = E.isBlank(cellValue) ? '' : String(cellValue)
+            // a date cell is a number inside: show and store it as a date
+            const tNow = S.res && S.res.snapshots[S.sel], cj = tNow ? tNow.columns.indexOf(col) : -1
+            const isDate = typeof cellValue === 'number' && cj >= 0 && looksDate(tNow.formats[cj])
+            const v = E.isBlank(cellValue) ? '' : (isDate ? serialToDate(cellValue) : String(cellValue))
             const vs = v.length > 18 ? v.slice(0, 16) + '…' : v
             items.push(['Keep rows = "' + vs + '"', () => go('filter', E.isBlank(cellValue) ? { column: col, op: 'blank' } : { column: col, op: 'eq', value: v })])
             items.push(['Remove rows = "' + vs + '"', () => go('filter', E.isBlank(cellValue) ? { column: col, op: 'notblank' } : { column: col, op: 'ne', value: v })])
@@ -1341,6 +1982,14 @@
             ['Remove duplicates', () => go('dedupe', { columns: [col] })]
         ]])
         items.push(['If / then column…', () => go('conditional', { rules: [{ column: col, op: 'eq', value: '', valueCol: false, output: '', outputCol: false }] }, true)])
+        items.push(['Calculate', [
+            ['Running total', () => go('window', { op: 'runtotal', column: col })],
+            ['% of total', () => go('window', { op: 'pcttotal', column: col })],
+            ['Rank (largest = 1)', () => go('window', { op: 'rankdesc', column: col })],
+            ['Change from the row above', () => go('window', { op: 'diff', column: col })],
+            ['Row number', () => go('index', {})]
+        ]])
+        items.push(['Check rule…', () => go('validate', { rules: [{ kind: 'notblank', columns: [col] }] }, true)])
         const m = h('div', { id: 'colMenu', class: 'ctxmenu', role: 'menu' })
         m.appendChild(h('div', { class: 'ctx-title', text: col, title: col }))
         items.forEach(it => {
@@ -1364,13 +2013,44 @@
     const serialToDate = E.serialToISO
     const looksDate = E.looksDateFormat
 
+    // Text of a cell the way the preview shows it: { cls, txt }
+    function cellText(v, f) {
+        let cls = '', txt
+        if (E.isBlank(v)) { cls = 'null'; txt = 'null' }
+        else if (typeof v === 'number') {
+            cls = 'n'
+            txt = looksDate(f) ? serialToDate(v) : String(Math.round(v * 1e10) / 1e10)
+            if (f && !/^general$/i.test(f)) { // show it the way the number format will show it
+                try {
+                    const ft = E.formatSample(v, f)
+                    if (/ \(red\)$/.test(ft)) { cls += ' red'; txt = ft.slice(0, -6) } else txt = ft
+                } catch (e) { /* keep the plain value */ }
+            }
+        }
+        else if (typeof v === 'boolean') txt = v ? 'TRUE' : 'FALSE'
+        else if (E.isErrorValue(v)) { cls = 'errv'; txt = v }
+        else txt = String(v)
+        return { cls: cls, txt: txt }
+    }
+
+    // "Show rows": the preview shows only these rows of the table at the selected step (no step is added). mark: { 'row,col': true }
+    function showRows(rows, what, mark, focusCol, plain) {
+        S.pvFilter = { sel: S.sel, rows: rows.slice(), what: what || 'a problem', mark: mark || {}, col: focusCol, plain: !!plain }
+        renderPreview()
+    }
+    function selectStep(i) { S.sel = Math.max(0, Math.min(i, S.query.steps.length)); S.pvFilter = null; renderSteps(); renderForm(); renderPreview() }
+
+    const PV_HEAD = 150, PV_TAIL = 50 // rows shown from the start and from the end of a long table
+
     function renderPreview() {
         const body = document.getElementById('pvBody')
         const title = document.getElementById('pvTitle')
         const info = document.getElementById('pvInfo')
+        const keepLeft = body.scrollLeft
         body.innerHTML = ''
         title.textContent = S.sel === 0 ? 'Preview: Source' : 'Preview: after step ' + S.sel
         info.textContent = ''
+        info.title = ''
         if (!S.res) return
         const t = S.res.snapshots[S.sel]
         if (!t) {
@@ -1379,49 +2059,91 @@
             return
         }
         const prev = S.sel > 0 ? S.res.snapshots[S.sel - 1] : null
-        const MAX = 200
-        info.textContent = t.rows.length + ' rows × ' + t.columns.length + ' columns' + (t.rows.length > MAX ? ' (showing first ' + MAX + ')' : '')
+        let filter = S.pvFilter && S.pvFilter.sel === S.sel ? S.pvFilter : null
+        // "Show these rows" of Change type looks at the table BEFORE the step
+        const shown = filter && filter.before && prev ? prev : t
+        if (filter && filter.before && !prev) filter = null
+        const total = shown.rows.length
+        // which rows to draw: all, or the first 150 + the last 50 of a long table, or only the rows of "Show rows"
+        let idx = []
+        let gapAfter = -1, hidden = 0
+        if (filter) idx = filter.rows.filter(r => r < total).slice(0, PV_HEAD + PV_TAIL)
+        else if (total <= PV_HEAD + PV_TAIL) for (let i = 0; i < total; i++) idx.push(i)
+        else {
+            for (let i = 0; i < PV_HEAD; i++) idx.push(i)
+            gapAfter = PV_HEAD - 1
+            hidden = total - PV_HEAD - PV_TAIL
+            for (let i = total - PV_TAIL; i < total; i++) idx.push(i)
+        }
+        const was = prev && !filter ? ' (before this step: ' + prev.rows.length + ' × ' + prev.columns.length + ')' : ''
+        info.textContent = t.rows.length + ' rows × ' + t.columns.length + ' columns' + (hidden ? ' · first ' + PV_HEAD + ' and last ' + PV_TAIL + ' shown' : '')
+        info.title = info.textContent + was
+        if (filter) {
+            const n = filter.rows.length
+            body.appendChild(h('div', { class: 'pv-filter', id: 'pvFilter' },
+                h('span', { text: 'Showing ' + Math.min(n, idx.length) + ' of ' + total + ' rows' + (filter.before ? ' before this step' : '') + ': ' + (filter.plain ? '' : 'rows with ') + filter.what + (n > idx.length ? ' (first ' + idx.length + ' of ' + n + ')' : '') + ' · ' }),
+                h('button', { class: 'link', id: 'pvClear', text: 'Clear', title: 'Show all rows again', onclick: () => { S.pvFilter = null; renderPreview() } })))
+        }
+        // cells this step changed (only when the rows still line up with the table before the step)
+        let changedCol = null
+        const lined = !filter && prev && prev.rows.length === t.rows.length
+        const prevCol = lined ? t.columns.map(c => prev.columns.indexOf(c)) : null
         const table = h('table', { class: 'grid' })
         const hr = h('tr', null, h('th', { class: 'rn', text: '#' }))
-        t.columns.forEach(c => {
-            const th = h('th', { class: prev && prev.columns.indexOf(c) < 0 ? 'new' : '', title: c + '\nRight-click (or ▾) for sort, filter, rename, remove, change type, group by…' },
-                h('span', { class: 'hn', text: c }),
-                h('button', { class: 'hmenu', text: '▾', title: 'Column menu', onclick: ev => { ev.stopPropagation(); const r = ev.target.getBoundingClientRect(); colMenu(c, r.left, r.bottom + 2) } }))
+        const ths = []
+        shown.columns.forEach(c => {
+            const isNew = shown === t && prev && prev.columns.indexOf(c) < 0
+            const th = h('th', { class: isNew ? 'new' : '', title: c + '\nRight-click (or ▾) for sort, filter, rename, remove, change type, group by…' },
+                h('span', { class: 'hn', text: flatName(c) }),
+                h('button', { class: 'hmenu', text: '▾', title: 'Column menu', 'aria-label': 'Menu for column ' + flatName(c), onclick: ev => { ev.stopPropagation(); const r = ev.target.getBoundingClientRect(); colMenu(c, r.left, r.bottom + 2) } }))
             th.addEventListener('contextmenu', ev => { ev.preventDefault(); colMenu(c, ev.clientX, ev.clientY) })
             hr.appendChild(th)
+            ths.push(th)
         })
         const thead = h('thead', null, hr)
-        if (S.showProfile) thead.appendChild(profileRow(t))
+        if (S.showProfile && shown === t) thead.appendChild(profileRow(t))
         table.appendChild(thead)
         const tb = h('tbody')
-        t.rows.slice(0, MAX).forEach((r, i) => {
-            const tr = h('tr', null, h('td', { class: 'rn', text: String(i + 1) }))
-            r.forEach((v, j) => {
-                let cls = '', txt
-                if (E.isBlank(v)) { cls = 'null'; txt = 'null' }
-                else if (typeof v === 'number') {
-                    cls = 'n'
-                    txt = looksDate(t.formats[j]) ? serialToDate(v) : String(Math.round(v * 1e10) / 1e10)
-                    const f = t.formats[j]
-                    if (f && !/^general$/i.test(f)) { // show it the way the number format will show it
-                        try {
-                            const ft = E.formatSample(v, f)
-                            if (/ \(red\)$/.test(ft)) { cls += ' red'; txt = ft.slice(0, -6) } else txt = ft
-                        } catch (e) { /* keep the plain value */ }
-                    }
+        const changedIn = {}
+        idx.forEach((ri, k) => {
+            const r = shown.rows[ri]
+            const tr = h('tr', null, h('td', { class: 'rn', text: String(ri + 1) }))
+            for (let j = 0; j < shown.columns.length; j++) {
+                const v = r[j]
+                const c = cellText(v, shown.formats[j])
+                let cls = c.cls
+                if (filter && filter.mark[ri + ',' + j]) cls += ' mark'
+                if (lined && prevCol[j] >= 0) {
+                    const old = prev.rows[ri][prevCol[j]]
+                    if (old !== v && !(E.isBlank(old) && E.isBlank(v))) { cls += ' chg'; changedIn[j] = true }
                 }
-                else if (typeof v === 'boolean') txt = v ? 'TRUE' : 'FALSE'
-                else if (E.isErrorValue(v)) { cls = 'errv'; txt = v }
-                else txt = String(v)
-                const td = h('td', { class: cls, text: txt, title: txt })
-                td.addEventListener('contextmenu', ev => { ev.preventDefault(); colMenu(t.columns[j], ev.clientX, ev.clientY, v) })
+                const td = h('td', { class: cls, text: c.txt, title: cls.indexOf(' chg') >= 0 ? c.txt + '\nBefore this step: ' + cellText(prev.rows[ri][prevCol[j]], prev.formats[prevCol[j]]).txt : c.txt })
+                td.addEventListener('contextmenu', ev => { ev.preventDefault(); colMenu(shown.columns[j], ev.clientX, ev.clientY, v) })
                 tr.appendChild(td)
-            })
+            }
             tb.appendChild(tr)
+            if (k === gapAfter && hidden) tb.appendChild(h('tr', { class: 'gap' }, h('td', { class: 'rn', text: '…' }),
+                h('td', { colspan: String(shown.columns.length), text: '… ' + hidden + ' rows not shown (rows ' + (PV_HEAD + 1) + ' to ' + (total - PV_TAIL) + ') …' })))
         })
         table.appendChild(tb)
-        if (!t.rows.length) body.appendChild(h('div', { class: 'pv-empty', text: 'The table has no rows at this step.' }))
+        if (!total) body.appendChild(h('div', { class: 'pv-empty', text: 'The table has no rows at this step.' }))
         body.appendChild(table)
+        // after a change: bring the new (or changed) column into view and flash it once
+        let target = -1
+        if (filter && filter.col !== undefined && filter.col !== null) target = shown.columns.indexOf(filter.col)
+        else if (S.flashNext && prev && shown === t) {
+            for (let j = t.columns.length - 1; j >= 0 && target < 0; j--) if (prev.columns.indexOf(t.columns[j]) < 0) target = j
+            if (target < 0) { const ch = Object.keys(changedIn); if (ch.length && ch.length <= 3) target = +ch[0] }
+        }
+        const flash = S.flashNext
+        S.flashNext = false
+        body.scrollLeft = keepLeft
+        if (target >= 0 && ths[target]) {
+            const th = ths[target]
+            const left = th.offsetLeft, right = left + th.offsetWidth
+            if (right > body.scrollLeft + body.clientWidth || left < body.scrollLeft + 40) body.scrollLeft = Math.max(0, right - body.clientWidth + 24)
+            if (flash || filter) { th.classList.add('flash'); setTimeout(() => th.classList.remove('flash'), 1200) }
+        }
     }
 
     // Column profile under the headers: a filled / blank / error bar, distinct count, min / max.
@@ -1436,7 +2158,7 @@
     }
     function profileRow(t) {
         const tr = h('tr', { class: 'prof' }, h('th', { class: 'rn', title: 'Column profile (whole table, not only the rows shown)', text: 'ⓘ' }))
-        E.profileTable(t).forEach((p, j) => {
+        profileOf(t).forEach((p, j) => {
             const n = p.rows || 1
             const pct = x => (Math.round(x / n * 1000) / 10) + '%'
             const filled = p.rows - p.blanks - p.errors
@@ -1461,8 +2183,10 @@
 
     function recompute() {
         status('Calculating…', 'busy')
+        const t0 = Date.now()
+        if (S.pvFilter && S.pvFilter.sel !== S.sel) S.pvFilter = null
         try {
-            S.res = R.preview(wb(), S.query, S.queries)
+            S.res = R.preview(wb(), S.query, S.queries, S.cache)
             if (S.res.error) {
                 const st = S.res.errorStep >= 0 ? S.query.steps[S.res.errorStep] : null
                 status((S.res.errorStep === -1 ? 'Source' : 'Step ' + (S.res.errorStep + 1)) + ': ' + E.explainError(S.res.errorObj || S.res.error, st).reason, 'error')
@@ -1477,6 +2201,30 @@
         }
         renderSteps()
         renderPreview()
+        S.lastMs = Date.now() - t0
+        if (typeof API.onPreview === 'function') setTimeout(() => { try { API.onPreview() } catch (e) { /* an add-on must never break the editor */ } }, 0)
+    }
+
+    // Read the source data again (the preview keeps it while you edit, so typing stays quick).
+    function reloadData(quiet) {
+        R.dropCache(S.cache)
+        IO.setFileCache(true)
+        S.fileItems = {}
+        recompute()
+        renderForm()
+        if (!quiet) status('Read the data again.', 'ok')
+    }
+    function bindReload() {
+        const b = document.getElementById('btnReload')
+        if (b) b.onclick = () => reloadData(false)
+        // back in this window after working on the sheet: check if the data changed
+        window.addEventListener('focus', () => {
+            clearTimeout(S.focusTimer)
+            S.focusTimer = setTimeout(() => {
+                if (S.timer) return
+                try { if (R.cacheChanged(wb(), S.cache)) reloadData(true) } catch (e) { /* ignore */ }
+            }, 150)
+        })
     }
 
     // ---------- header (name) and the Load window ----------
@@ -1521,6 +2269,7 @@
         S.styleDraft = fixStyle(JSON.parse(JSON.stringify(q.pivotStyle || defaultStyle())))
         S.styleName = ''
         S.layoutDraft.fields = S.layoutDraft.fields || {}
+        S.reportDraft = q.report ? PQ.report.normalizeSpec(JSON.parse(JSON.stringify(q.report))) : null
         markKind()
     }
 
@@ -1753,8 +2502,14 @@
         document.getElementById('ldGo').textContent = k === 'none' ? 'Save (connection only)' : 'Load'
         const pv = document.getElementById('ldPivot')
         pv.classList.toggle('hidden', k !== 'pivot')
-        document.querySelector('#loadDlg .dlg').classList.toggle('wide', k === 'pivot')
+        const rp = document.getElementById('ldReport')
+        rp.classList.toggle('hidden', k !== 'report')
+        document.querySelector('#loadDlg .dlg').classList.toggle('wide', k === 'pivot' || k === 'report')
+        document.querySelector('#loadDlg .dlg').classList.toggle('rep', k === 'report')
         if (k === 'pivot' && !pv.childNodes.length) renderLayout()
+        if (k === 'report' && !rp.childNodes.length && PQ.reportUI) PQ.reportUI.render()
+        const lm = document.getElementById('ldMsg')
+        if (lm) lm.textContent = ''
     }
 
     // take the choices from the Load window into the query
@@ -1771,15 +2526,18 @@
             const any = Object.keys(L.fields || {}).length || ['form', 'repeat', 'subtotals', 'grand', 'blank'].some(x => L[x] && L[x] !== 'keep')
             if (any) q.pivotLayout = L; else delete q.pivotLayout
         }
-        if (k === 'pivot' && S.styleDraft) {
+        if ((k === 'pivot' || k === 'report') && S.styleDraft) {
             if (IO.hasPivotStyle(S.styleDraft)) q.pivotStyle = S.styleDraft; else delete q.pivotStyle
         }
+        if (k === 'report' && S.reportDraft) q.report = PQ.report.tidySpec(S.reportDraft)
         S.dirty = true
         updateLoadSummary()
     }
 
     function openLoadDialog() {
         document.getElementById('ldPivot').innerHTML = ''
+        document.getElementById('ldReport').innerHTML = ''
+        flushPending()
         syncDialog()
         document.getElementById('loadDlg').classList.remove('hidden')
         try { document.getElementById('ldGo').focus() } catch (e) { /* ignore */ }
@@ -1816,6 +2574,7 @@
 
     function doLoad() {
         IO.setFileCache(true) // empties the file cache: Load reads the files fresh
+        R.dropCache(S.cache)
         status('Loading…', 'busy')
         setTimeout(() => {
             try {
@@ -1835,7 +2594,12 @@
     // "Minimise": keep the unsaved query and close the window. The Queries panel offers "Continue editing".
     function minimise() {
         readHeader()
+        flushPending()
         const draft = { workbook: S.wbName, originalName: S.originalName, query: S.query, sel: S.sel, dirty: S.dirty, at: new Date().toISOString() }
+        try { // Undo still works after "Continue editing" (left out when it is very big)
+            const hj = JSON.stringify(S.hist)
+            if (hj.length < 400000) { draft.hist = S.hist; draft.hpos = S.hpos }
+        } catch (e) { /* ignore */ }
         try { app().PluginStorage.setItem('pq_draft', JSON.stringify(draft)) } catch (e) { status('Could not keep your changes: ' + e.message, 'error'); return }
         R.notifyChanged()
         window.__pqMinimised = true
@@ -1849,8 +2613,26 @@
         document.getElementById('btnLoad').onclick = openLoadDialog
         document.getElementById('btnLoadTo').onclick = openLoadDialog
         document.getElementById('ldCancel').onclick = closeLoadDialog
-        document.getElementById('ldGo').onclick = () => { readDialog(); closeLoadDialog(); doLoad() }
-        document.getElementById('loadDlg').addEventListener('keydown', ev => { if (ev.key === 'Escape') closeLoadDialog() })
+        document.getElementById('ldGo').onclick = () => {
+            // a report must have its fields before it can be loaded: say so in the window, do not close it
+            const why = chosenKind() === 'report' && PQ.reportUI ? PQ.reportUI.problem() : ''
+            document.getElementById('ldMsg').textContent = why || ''
+            if (why) return
+            readDialog(); closeLoadDialog(); doLoad()
+        }
+        // Esc closes the Load window from anywhere; Tab stays inside it
+        document.addEventListener('keydown', ev => {
+            const dlg = document.getElementById('loadDlg')
+            if (dlg.classList.contains('hidden')) return
+            if (ev.key === 'Escape') { ev.preventDefault(); closeLoadDialog(); try { document.getElementById('btnLoad').focus() } catch (e) { /* ignore */ } return }
+            if (ev.key !== 'Tab') return
+            const list = Array.prototype.filter.call(dlg.querySelectorAll('button, input, select, textarea, [tabindex]'), el => !el.disabled && el.offsetParent !== null && el.getAttribute('tabindex') !== '-1')
+            if (!list.length) return
+            const first = list[0], last = list[list.length - 1]
+            if (!dlg.contains(document.activeElement)) { ev.preventDefault(); first.focus() }
+            else if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus() }
+            else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus() }
+        })
         document.getElementById('btnMin').onclick = minimise
         // Close with unsaved changes: no question box. The first click warns, a second click within 4 s closes.
         let closeAsked = 0
@@ -1991,6 +2773,7 @@
                 S.originalName = draft.originalName || ''
                 S.sel = draft.sel || 0
                 S.dirty = !!draft.dirty
+                if (Array.isArray(draft.hist)) S.draftHist = { hist: draft.hist, hpos: draft.hpos || 0 }
                 try { app().PluginStorage.setItem('pq_draft', '') } catch (e) { /* ignore */ }
                 R.notifyChanged()
             } else if (found) {
@@ -2018,6 +2801,7 @@
         S.showProfile = !(function () { try { return window.localStorage.getItem('pq_profile') === '0' } catch (e) { return false } })()
         bindProfileToggle()
         bindUndo()
+        bindReload()
         document.addEventListener('click', ev => { const m = document.getElementById('colMenu'); if (m && !m.contains(ev.target)) closeColMenu() })
         document.addEventListener('keydown', ev => { if (ev.key === 'Escape') closeColMenu() })
         recompute()
@@ -2030,6 +2814,10 @@
         document.addEventListener('click', chipSoon, true)
     }
 
-    window.PQEditor = { state: S, recompute, renderForm, undo, redo, colMenu }
+    API.state = S; API.recompute = recompute; API.renderForm = renderForm; API.renderPreview = renderPreview; API.undo = undo; API.redo = redo
+    API.colMenu = colMenu; API.addStep = addStep; API.addSteps = addSteps; API.changed = changed; API.status = status; API.h = h
+    API.stylePresets = STYLE_PRESETS; API.savedStyles = savedStyles; API.fixStyle = fixStyle; API.defaultStyle = defaultStyle
+    API.selectEl = selectEl; API.textEl = textEl; API.checkEl = checkEl; API.openLoadDialog = openLoadDialog
+    API.reloadData = reloadData; API.flatName = flatName; API.selectStep = selectStep; API.showRows = showRows
     init()
 })()

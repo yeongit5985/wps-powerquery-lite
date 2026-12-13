@@ -368,13 +368,18 @@
         const skip = E.leadingBlankRows(all)   // empty rows above the header
         const data = all.slice(skip)
         if (!data.length) return E.emptyTable()
-        // number formats of the first data row, so dates and money look right in the output
+        // number formats, so dates and money look right in the output: of the first filled cell of each column
+        // (looked for in the first 20 data rows; the first data row when they are all blank)
         const formats = []
         try {
             if (data.length > 1) {
                 const ws = rng.Worksheet
-                const r = rng.Row + skip + 1, c0 = rng.Column
+                const r0 = rng.Row + skip + 1, c0 = rng.Column
+                const look = Math.min(20, data.length - 1)
                 for (let j = 0; j < data[0].length; j++) {
+                    let k = 1
+                    while (k <= look && E.isBlank((data[k] || [])[j])) k++
+                    const r = r0 + (k > look ? 0 : k - 1)
                     let f = null
                     try { f = ws.Range(E.colLetter(c0 + j) + r).NumberFormat } catch (e) { f = null }
                     formats.push(f && f !== 'General' && f !== 'G/通用格式' ? String(f) : null)
@@ -394,7 +399,21 @@
         if (/^[=+\-@]/.test(v)) return "'" + v
         if (/^(true|false)$/i.test(v.trim())) return "'" + v
         if (/\d/.test(v) && /^[\s\d.,:\/\-+%$()eE]+$/.test(v)) return "'" + v
+        if (looksAutoDate(v)) return "'" + v
         return v
+    }
+
+    // Text the sheet would turn into a date or a time when typed in: "31-Dec-2024", "Dec 2024", "1-Jan", "3 PM".
+    const MONTH_RE = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}$/i
+    function looksAutoDate(v) {
+        const s = v.trim()
+        if (s.length > 30 || !/\d/.test(s)) return false
+        if (/^\d{1,2}(:\d{1,2}){0,2}\s*[ap]\.?m?\.?$/i.test(s)) return true // 3 PM, 10:30 am
+        let m = /^(\d{1,4})[-\/ .]+([A-Za-z]{3,9})\.?(?:[-\/ .,]+(\d{1,4}))?(\s+\d{1,2}:\d{2}.*)?$/.exec(s) // 31-Dec-2024, 1 Jan
+        if (m) return MONTH_RE.test(m[2])
+        m = /^([A-Za-z]{3,9})\.?[-\/ .,]+(\d{1,4})(?:[-\/ .,]+(\d{1,4}))?(\s+\d{1,2}:\d{2}.*)?$/.exec(s) // Dec 31, 2024; Jan-24
+        if (m) return MONTH_RE.test(m[1])
+        return false
     }
 
     function writeBlock(ws, c1, r1, rows, width) {
@@ -425,6 +444,69 @@
         }
     }
 
+    /*
+     * The columns (indexes) a formula needs on the scratch sheet, or null = all of them.
+     * Only when the formula uses nothing but [Column] names: with a cell address (A2), a range (A:C), a table reference
+     * or a function that finds cells by position (OFFSET, INDIRECT, ROW ...) every column is written, as before.
+     */
+    function formulaNeeds(formula, columns) {
+        const f = String(formula === null || formula === undefined ? '' : formula)
+        const need = []
+        let rest = '', i = 0
+        while (i < f.length) {
+            const ch = f[i]
+            if (ch === '"' || ch === "'") {
+                let j = i + 1
+                while (j < f.length) {
+                    if (f[j] === ch) { if (f[j + 1] === ch) { j += 2; continue } break }
+                    j++
+                }
+                if (ch === "'") return null // 'Sheet name'!A1
+                rest += ' '
+                i = j + 1
+                continue
+            }
+            if (ch === '[') {
+                if (/[A-Za-z0-9_.\]]/.test(rest.length ? rest[rest.length - 1] : '')) return null // Table1[Column]
+                const j = f.indexOf(']', i + 1)
+                if (j < 0) return null
+                let name = f.slice(i + 1, j).trim()
+                if (name[0] === '@') name = name.slice(1).trim()
+                const idx = E.findColumn(columns, name)
+                if (idx < 0) return null
+                if (need.indexOf(idx) < 0) need.push(idx)
+                rest += ' 0 '
+                i = j + 1
+                continue
+            }
+            rest += ch
+            i++
+        }
+        if (/[A-Za-z$]\$?\d|[:!\]]|\b(INDIRECT|OFFSET|INDEX|ROWS?|COLUMNS?|CELL|ADDRESS|AREAS|EVALUATE|FORMULATEXT)\s*\(/i.test(rest)) return null
+        return need.sort((a, b) => a - b)
+    }
+
+    // Write only some columns of the rows (each run of neighbour columns is one block).
+    function writeColumns(ws, r1, rows, need) {
+        const runs = []
+        need.forEach(c => {
+            const last = runs[runs.length - 1]
+            if (last && last[1] === c - 1) last[1] = c; else runs.push([c, c])
+        })
+        for (let start = 0; start < rows.length; start += WRITE_ROWS) {
+            const end = Math.min(rows.length, start + WRITE_ROWS)
+            runs.forEach(run => {
+                const part = []
+                for (let k = start; k < end; k++) {
+                    const o = []
+                    for (let c = run[0]; c <= run[1]; c++) o.push(safeValue(rows[k][c]))
+                    part.push(o)
+                }
+                ws.Range(rangeAddr(run[0] + 1, r1 + start, run[1] + 1, r1 + end - 1)).Value2 = part
+            })
+        }
+    }
+
     // Calculate a formula for every row of a table, using a hidden scratch sheet.
     // This lets custom columns use any WPS function, even in the middle of a query.
     function evalFormula(wb, table, formula) {
@@ -439,7 +521,9 @@
             try {
                 if (width) {
                     ws.Range(rangeAddr(1, 1, width, 1)).Value2 = [table.columns.slice()]
-                    writeBlock(ws, 1, 2, table.rows, width)
+                    const need = formulaNeeds(formula, table.columns) // the other columns stay empty: much less to write
+                    if (need) writeColumns(ws, 2, table.rows, need)
+                    else writeBlock(ws, 1, 2, table.rows, width)
                 }
                 const col = width + 1
                 fillFormula(ws, col, 2, n + 1, first, r => E.translateFormula(formula, table.columns, 1, r))
@@ -465,9 +549,12 @@
         const start = parseCell(output && output.cell)
         return withScreenOff(() => {
             let ws = findSheet(wb, sheetName)
+            // nothing is cleared or written when the result would cover the user's own cells or another table
+            if (ws && !isInternalSheet(ws.Name)) checkTarget(ws, table, live, start, lastOutput, asTable)
             if (!ws) ws = addSheet(wb, sheetName, false)
+            let keptName = null // the name the user gave our output table: it keeps that name
             if (lastOutput && lastOutput.address && String(lastOutput.sheet).toLowerCase() === String(ws.Name).toLowerCase()) {
-                if (lastOutput.table) unlistTable(ws, lastOutput.table)
+                if (lastOutput.table) keptName = unlistOwn(ws, lastOutput)
                 try { ws.Range(lastOutput.address).Clear() } catch (e) { /* ignore */ }
             }
             const allCols = table.columns.concat(live.map(s => String(s.name).trim()))
@@ -504,7 +591,7 @@
             let tableName = null
             if (asTable) {
                 // a real WPS table (ListObject): filter buttons, banded rows, style
-                tableName = makeTable(wb, ws, address, opts.tableName || 'PQ_Table')
+                tableName = makeTable(wb, ws, address, keptName || opts.tableName || 'PQ_Table')
             } else {
                 try {
                     const head = ws.Range(rangeAddr(c1, r1, cEnd, r1))
@@ -517,6 +604,115 @@
             if (tableName) res.table = tableName
             return res
         })
+    }
+
+    // ---------- is the place for the result free? ----------
+
+    function rectOfAddr(addr) {
+        const m = /^\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?$/.exec(String(addr || '').trim())
+        if (!m) return null
+        const c1 = E.colNumber(m[1]), r1 = +m[2], c2 = m[3] ? E.colNumber(m[3]) : c1, r2 = m[4] ? +m[4] : r1
+        return { c1: Math.min(c1, c2), r1: Math.min(r1, r2), c2: Math.max(c1, c2), r2: Math.max(r1, r2) }
+    }
+    function rectOfRange(rng) {
+        try { return { c1: rng.Column, r1: rng.Row, c2: rng.Column + rng.Columns.Count - 1, r2: rng.Row + rng.Rows.Count - 1 } } catch (e) { return null }
+    }
+    function rectsTouch(a, b) { return a.r1 <= b.r2 && b.r1 <= a.r2 && a.c1 <= b.c2 && b.c1 <= a.c2 }
+    // the parts of rect a that are not inside rect b (up to 4 blocks)
+    function rectMinus(a, b) {
+        if (!b || !rectsTouch(a, b)) return [a]
+        const out = []
+        if (a.r1 < b.r1) out.push({ c1: a.c1, r1: a.r1, c2: a.c2, r2: b.r1 - 1 })
+        if (a.r2 > b.r2) out.push({ c1: a.c1, r1: b.r2 + 1, c2: a.c2, r2: a.r2 })
+        const top = Math.max(a.r1, b.r1), bottom = Math.min(a.r2, b.r2)
+        if (a.c1 < b.c1) out.push({ c1: a.c1, r1: top, c2: b.c1 - 1, r2: bottom })
+        if (a.c2 > b.c2) out.push({ c1: b.c2 + 1, r1: top, c2: a.c2, r2: bottom })
+        return out
+    }
+
+    // Is this table on the sheet the one we made last time? By its name, or (when the user renamed it) by its top-left cell.
+    function isOwnTable(lo, loRect, lastOutput, own) {
+        if (!lastOutput || !own) return false
+        if (lastOutput.table && String(lo.Name).toLowerCase() === String(lastOutput.table).toLowerCase()) return true
+        return !!lastOutput.table && !!loRect && loRect.c1 === own.c1 && loRect.r1 === own.r1
+    }
+
+    /*
+     * Throws when the result would not fit: a cell outside our own last output that is not empty,
+     * or a table that is not our own last output table. Nothing is changed on the sheet.
+     */
+    function checkTarget(ws, table, live, start, lastOutput, asTable) {
+        const width = table.columns.length + (live || []).length
+        if (!width) return
+        const n = table.rows.length
+        const rect = { c1: start.col, r1: start.row, c2: start.col + width - 1, r2: Math.max(start.row + n, asTable ? start.row + 1 : start.row + n) }
+        const sameSheet = lastOutput && lastOutput.address && String(lastOutput.sheet).toLowerCase() === String(ws.Name).toLowerCase()
+        const own = sameSheet ? rectOfAddr(lastOutput.address) : null
+        const where = 'The result (' + rangeAddr(rect.c1, rect.r1, rect.c2, rect.r2) + ') does not fit on sheet "' + ws.Name + '": '
+        const tail = ' Nothing was written. Move or clear those cells, or load the query to another sheet or cell.'
+        let lists = null
+        try { lists = ws.ListObjects } catch (e) { lists = null }
+        if (lists) eachItem(lists, lo => {
+            let r = null
+            try { r = rectOfRange(lo.Range) } catch (e) { r = null }
+            if (!r || !rectsTouch(r, rect) || isOwnTable(lo, r, lastOutput, own)) return
+            throw new Error(where + 'it would cover the table "' + lo.Name + '" (' + rangeAddr(r.c1, r.r1, r.c2, r.r2) + ').' + tail)
+        })
+        // only cells inside the used part of the sheet can have something in them
+        const used = rectOfRange(ws.UsedRange)
+        rectMinus(rect, own).forEach(part => {
+            if (used) {
+                if (!rectsTouch(part, used)) return
+                part = { c1: Math.max(part.c1, used.c1), r1: Math.max(part.r1, used.r1), c2: Math.min(part.c2, used.c2), r2: Math.min(part.r2, used.r2) }
+            }
+            let vals
+            try { vals = to2D(ws.Range(rangeAddr(part.c1, part.r1, part.c2, part.r2)).Value2, part.r2 - part.r1 + 1, part.c2 - part.c1 + 1) } catch (e) { return }
+            for (let r = 0; r < vals.length; r++) {
+                const row = vals[r] || []
+                for (let c = 0; c < row.length; c++) {
+                    if (E.isBlank(row[c])) continue
+                    const txt = String(row[c])
+                    throw new Error(where + 'cell ' + E.colLetter(part.c1 + c) + (part.r1 + r) + ' already has something in it ("' +
+                        (txt.length > 30 ? txt.slice(0, 28) + '…' : txt) + '").' + tail)
+                }
+            }
+        })
+    }
+
+    // The same check as writeOutput does, without writing (the runner calls it before it removes an old result).
+    function checkOutput(wb, table, live, output, lastOutput, opts) {
+        const ws = findSheet(wb, cleanSheetName(output && output.sheet))
+        if (ws && !isInternalSheet(ws.Name)) checkTarget(ws, table, live || [], parseCell(output && output.cell), lastOutput, !!opts && opts.style === 'table')
+    }
+
+    /*
+     * Where the last output is now. The user may have renamed the output sheet: a table or PivotTable we made
+     * is then found by its name on another sheet. Returns lastOutput, or a copy with the new sheet (and address).
+     */
+    function locateOutput(wb, lastOutput) {
+        if (!lastOutput) return lastOutput
+        const isPivot = lastOutput.kind === 'pivot'
+        const name = isPivot ? lastOutput.pivot : lastOutput.table
+        if (!name) return lastOutput
+        const here = findSheet(wb, lastOutput.sheet)
+        const has = ws => (isPivot ? findPivot(ws, name) : findListObject(ws, name))
+        if (here && has(here)) return lastOutput
+        let found = null
+        eachItem(wb.Worksheets, ws => { if (!isInternalSheet(ws.Name) && has(ws)) { found = ws; return false } })
+        if (!found) return lastOutput
+        const moved = JSON.parse(JSON.stringify(lastOutput))
+        moved.sheet = String(found.Name)
+        if (!isPivot) {
+            const r = rectOfRange(has(found).Range)
+            if (r) moved.address = rangeAddr(r.c1, r.r1, r.c2, r.r2)
+        }
+        return moved
+    }
+
+    // The sheet a range / table / named range source sits on ('' when it cannot be found, or for files and queries).
+    function sourceSheetName(wb, spec) {
+        if (!spec || (spec.type !== 'range' && spec.type !== 'table' && spec.type !== 'name')) return ''
+        try { return String(sourceRange(wb, spec).Worksheet.Name) } catch (e) { return '' }
     }
 
     function activateSheet(wb, name) {
@@ -558,6 +754,18 @@
     function unlistTable(ws, name) {
         const lo = findListObject(ws, name)
         if (lo) try { lo.Unlist() } catch (e) { try { lo.Delete() } catch (e2) { /* ignore */ } }
+    }
+
+    // Unlist our own last output table. When the user renamed it, it is found by its top-left cell: its name is returned.
+    function unlistOwn(ws, lastOutput) {
+        if (findListObject(ws, lastOutput.table)) { unlistTable(ws, lastOutput.table); return null }
+        const own = rectOfAddr(lastOutput.address)
+        let mine = null
+        try { eachItem(ws.ListObjects, lo => { if (isOwnTable(lo, rectOfRange(lo.Range), lastOutput, own)) { mine = lo; return false } }) } catch (e) { mine = null }
+        if (!mine) return null
+        const name = String(mine.Name)
+        try { mine.Unlist() } catch (e) { try { mine.Delete() } catch (e2) { /* ignore */ } }
+        return name
     }
 
     function makeTable(wb, ws, address, wanted) {
@@ -906,8 +1114,149 @@
             return
         }
         if (!ws || !lastOutput.address) return
-        if (lastOutput.table) unlistTable(ws, lastOutput.table)
+        if (lastOutput.table) unlistOwn(ws, lastOutput)
         try { ws.Range(lastOutput.address).Clear() } catch (e) { /* ignore */ }
+    }
+
+    // ---------- Report: our own pivot, written as normal formatted cells ----------
+
+    function reportLib() { return PQ.report || require('./report.js') }
+
+    // "B2:N9" or "B2" -> { c1, r1, c2, r2 } (null when it is not a plain block)
+    function parseBlock(address) {
+        const m = /^\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?$/.exec(String(address || '').trim())
+        if (!m) return null
+        const a = { c1: E.colNumber(m[1]), r1: parseInt(m[2], 10) }
+        a.c2 = m[3] ? E.colNumber(m[3]) : a.c1
+        a.r2 = m[4] ? parseInt(m[4], 10) : a.r1
+        return a
+    }
+
+    // The cells this query filled last time on this sheet (null when it wrote to another sheet, or nothing).
+    function reportOldArea(ws, lastOutput) {
+        if (!lastOutput || String(lastOutput.sheet).toLowerCase() !== String(ws.Name).toLowerCase()) return null
+        if (lastOutput.kind === 'pivot') {
+            let a = ''
+            try { const pt = findPivot(ws, lastOutput.pivot); if (pt) a = getAddress(pt.TableRange2) } catch (e) { a = '' }
+            return parseBlock(a) || parseBlock(lastOutput.address)
+        }
+        return parseBlock(lastOutput.address)
+    }
+
+    // The report never writes over the user's cells: every cell of the new block (outside the old output) must be empty.
+    function reportAreaFree(ws, block, old, address) {
+        let data
+        try { data = readValues(ws.Range(address)) } catch (e) { return }
+        for (let r = 0; r < data.length; r++) {
+            const row = data[r] || []
+            for (let c = 0; c < row.length; c++) {
+                const v = row[c]
+                if (v === null || v === undefined || v === '') continue
+                const rr = block.r1 + r, cc = block.c1 + c
+                if (old && rr >= old.r1 && rr <= old.r2 && cc >= old.c1 && cc <= old.c2) continue
+                let txt = String(v).replace(/\s+/g, ' ')
+                if (txt.length > 24) txt = txt.slice(0, 24) + '…'
+                const e = new Error('Report: cell ' + E.colLetter(cc) + rr + ' on sheet "' + ws.Name + '" is not empty ("' + txt + '"). The report needs ' + address +
+                    '. Nothing was written. Move or delete your cells there, or pick another sheet or cell in Load….')
+                e.code = 'notfree'
+                throw e
+            }
+        }
+    }
+
+    /*
+     * Load as a Report: the grouped summary made by PQ.report.buildReport goes to the sheet as normal cells
+     * with number formats and the style (q.pivotStyle, by row kind). It is rebuilt on every refresh.
+     * Returns { sheet, address, kind: 'report' }.
+     */
+    function writeReport(wb, query, table, lastOutput, output) {
+        const RP = reportLib()
+        if (!query || !query.report) throw new Error('Report: no report is set up for this query yet. Open the query (Edit), click Load… and choose the fields.')
+        const style = RP.styleFor(query.pivotStyle)
+        const rep = RP.buildReport(table, query.report, { style: style })
+        output = output || query.output || {}
+        const sheetName = cleanSheetName(output.sheet || query.name)
+        const start = parseCell(output.cell)
+        const c1 = start.col, r1 = start.row, c2 = c1 + rep.cols - 1, r2 = r1 + rep.rows - 1
+        if (c2 > 16384 || r2 > 1048576) throw new Error('Report: the report (' + rep.rows + ' rows × ' + rep.cols + ' columns) does not fit on the sheet from cell ' + E.colLetter(c1) + r1 + '. Pick a cell nearer to A1.')
+        const address = rangeAddr(c1, r1, c2, r2)
+        const L = rep.labelCols, HR = rep.headRows
+        return withScreenOff(() => {
+            let ws = findSheet(wb, sheetName)
+            const old = ws ? reportOldArea(ws, lastOutput) : null
+            if (ws) reportAreaFree(ws, { c1: c1, r1: r1, c2: c2, r2: r2 }, old, address)
+            clearOutput(wb, lastOutput)
+            if (!ws) ws = addSheet(wb, sheetName, false)
+            const R = (ra, ca, rb, cb) => ws.Range(rangeAddr(c1 + ca, r1 + ra, c1 + cb, r1 + rb))
+            const whole = ws.Range(address)
+            try { whole.Clear() } catch (e) { /* ignore */ }
+
+            // indent: the cell property when this WPS has it, else spaces in front of the label
+            let useIndent = false
+            if (rep.indents.some(k => k > 0)) {
+                const probe = E.colLetter(c1) + r1
+                try { ws.Range(probe).IndentLevel = 1; useIndent = ws.Range(probe).IndentLevel === 1; ws.Range(probe).IndentLevel = 0 } catch (e) { useIndent = false }
+            }
+            // number formats first (so text and dates go in right), body rows only
+            if (rep.rows > HR) {
+                rep.numFormats.forEach((f, c) => {
+                    if (f) try { R(HR, c, rep.rows - 1, c).NumberFormat = f } catch (e) { /* ignore */ }
+                })
+            }
+            // values, in blocks
+            const safe = v => (typeof v === 'string' && E.isErrorValue(v) ? "'" + v : safeValue(v))
+            for (let at = 0; at < rep.rows; at += WRITE_ROWS) {
+                const part = []
+                for (let r = at; r < Math.min(rep.rows, at + WRITE_ROWS); r++) {
+                    const src = rep.cells[r], o = new Array(rep.cols)
+                    for (let c = 0; c < rep.cols; c++) o[c] = safe(src[c])
+                    if (!useIndent && rep.indents[r] > 0 && typeof src[0] === 'string') o[0] = safe(new Array(rep.indents[r] * 3 + 1).join(' ') + src[0])
+                    part.push(o)
+                }
+                R(at, 0, at + part.length - 1, rep.cols - 1).Value2 = part
+            }
+            // totals as real formulas (the value stays when a formula cannot be set)
+            rep.formulas.forEach(f => {
+                try { R(f.r, f.c, f.r, f.c).Formula = RP.formulaText(f, r1, c1) } catch (e) { /* ignore */ }
+            })
+
+            // style
+            if (style.font) { try { whole.Font.Name = String(style.font) } catch (e) { /* ignore */ } }
+            const sz = parseFloat(style.size)
+            if (sz > 0) { try { whole.Font.Size = sz } catch (e) { /* ignore */ } }
+            RP.stylePlan(rep, style).forEach(b => { fmtPart(R(b.r1, b.c1, b.r2, b.c2), b.part) })
+            if (style.border === 'thin' || style.border === 'outside') setBorders(whole, style.border)
+            if (rep.cols > L) { try { R(0, L, HR - 1, rep.cols - 1).HorizontalAlignment = -4152 } catch (e) { /* ignore */ } } // value headers: right
+            rep.headSpans.forEach(sp => { try { R(sp.r, sp.c, sp.r, sp.c + sp.span - 1).HorizontalAlignment = 7 } catch (e) { /* ignore */ } }) // centre across
+            if (useIndent) {
+                let from = -1, lvl = 0
+                for (let r = 0; r <= rep.rows; r++) {
+                    const k = r < rep.rows ? rep.indents[r] : -1
+                    if (k !== lvl) {
+                        if (lvl > 0) try { R(from, 0, r - 1, 0).IndentLevel = lvl } catch (e) { /* ignore */ }
+                        from = r; lvl = k
+                    }
+                }
+            }
+            if (style.wrap === 'yes') { try { whole.WrapText = true; whole.VerticalAlignment = -4160 } catch (e) { /* ignore */ } }
+
+            // column widths: fit to the text, but a label column is never wider than the label width (then it wraps)
+            const sameSpot = !!old && lastOutput.kind === 'report' && old.c1 === c1
+            if (!(style.widths === 'keep' && sameSpot)) {
+                try { ws.Range(E.colLetter(c1) + ':' + E.colLetter(c2)).Columns.AutoFit() } catch (e) { /* ignore */ }
+                const cap = parseFloat(style.labelWidth) > 0 ? parseFloat(style.labelWidth) : 60
+                for (let c = 0; c < L; c++) {
+                    let w = 0
+                    try { w = Number(R(0, c, 0, c).ColumnWidth) } catch (e) { w = 0 }
+                    if (w > cap) {
+                        try { R(0, c, rep.rows - 1, c).ColumnWidth = cap } catch (e) { /* ignore */ }
+                        if (style.wrap !== 'no') try { R(0, c, rep.rows - 1, c).WrapText = true; whole.VerticalAlignment = -4160 } catch (e) { /* ignore */ }
+                    }
+                }
+                try { whole.EntireRow.AutoFit() } catch (e) { /* ignore */ }
+            }
+            return { sheet: String(ws.Name), address: address, kind: 'report' }
+        })
     }
 
     // ---------- saving queries inside the workbook ----------
@@ -959,7 +1308,9 @@
         STORE_SHEET, SCRATCH_SHEET, app, workbook, findSheet, listSheets, listTables, listNames,
         selectionInfo, readSource, readValues, evalFormula, writeOutput, writePivot, applyPivotFormats, applyPivotLayout, applyPivotStyle, hasPivotStyle: hasStyle, clearOutput, activateSheet, safeObjName, findPivot, findListObject,
         loadQueries, saveQueries, cleanSheetName, parseCell, safeValue, isInternalSheet,
-        pickFile, readTextFile, listFileItems, setFileCache, withBook, baseName, isCsvPath
+        pickFile, readTextFile, listFileItems, setFileCache, withBook, baseName, isCsvPath,
+        checkOutput, locateOutput, sourceSheetName, formulaNeeds
     }
+    PQ.io.writeReport = writeReport
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.io
 })(typeof window !== 'undefined' ? window : globalThis)

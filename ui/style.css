@@ -179,3 +179,4 @@ code { font-family: var(--mono); }
 .toast.warn { border-left-color: var(--wait-ink); }
 .toast .t { flex: 1 1 auto; }
 .toast button { flex: 0 0 auto; padding: 3px 10px; font-weight: 600; color: var(--accent); }
+.kind.off { opacity: .5; cursor: default; }

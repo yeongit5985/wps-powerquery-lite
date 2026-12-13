@@ -1,7 +1,7 @@
 # Power Query Lite for WPS – notes for Claude
 
 A WPS Spreadsheets **JS add-in** (wpsjs, plain JS, no framework, no bundling) that works like Excel Power Query.
-User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.0.0**.
+User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.1.0**.
 
 ## How the user likes to work
 - Use **simple English**.
@@ -19,10 +19,18 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.0.0**.
   `parseCSV`; `explainError` + `replaceColumnRefs` (one-click fixes; errors carry `code:'nocolumn'`, `suggest`).
   Sources `{type:'csv', path, delimiter}` and `{type:'file', path, item:{type,sheet,address,name}}` are read in wpsio
   (`readFileSource`: `wps.FileSystem.ReadFile` if present, else `Workbooks.Open` read-only + Close; 30 s cache in the editor).
+  v2.1.0: compare (two versions of a table; `stepInfo(resultTable)` gives the counts), window ("Running total / rank", `WINDOW_OPS`),
+  validate ("Check rules", `VALIDATE_KINDS`), cleannames; sort `more:[{column, desc}]` + `sortCompare`; filter ops `in` / `notin` (`values`),
+  `between`, `notbegins`, `notends`, `more:[{join, op, value}]`, `column:'*'` (`FILTER_OPS_ALL`).
   To add a step: STEP_LABELS + stepSummary + newStep + applyStep in engine.js; STEP_HELP + MENU_GROUPS + a form in editor.js.
   `runSteps(..., {liveTail:true})` keeps formula steps at the END as live sheet formulas; formula steps elsewhere are calculated on a hidden scratch sheet.
 - PivotTable output (wpsio.js `writePivot`): `applyPivotFormats` (value field number formats), `applyPivotLayout` (`q.pivotLayout`),
   `applyPivotStyle` (`q.pivotStyle`, v1.7.0; direct cell formatting re-applied on refresh + `SheetPivotTableUpdate` in ribbon.js).
+- `js/report.js` – the **Report** (our own pivot, load kind `report`, spec `q.report`): `buildReport(table, spec)` gives a block of cells
+  (`cells, rowKinds, numFormats, formulas…`), `stylePlan`, `defaultReport`, `bqReport`. Pure logic. Written by wpsio `writeReport` (normal cells,
+  never over user cells), builder UI in `ui/reportui.js` (inside the Load window, draft in `S.reportDraft`).
+- `js/health.js` – **Health check**: `checkTable(table)` gives `{score, findings:[{id, level, title, detail, rows, safe, fix:{label, steps}}]}`,
+  `fixAllSafe(table)`. Plain rules, no AI. UI in `ui/insight.js` (Health chip + card, "Steps in words", "Share query" = text starting `PQLITE-QUERY v1`).
 - `js/wpsio.js` – WPS object model: read sources (skips empty rows above the header), write output, evaluate formulas
   on `_PQLite_Temp`, store queries as JSON in very hidden sheet `_PQLite_Queries`.
 - `js/runner.js` – resolve sources, preview, save / refresh / delete queries.
@@ -32,10 +40,13 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.0.0**.
   CSS variables in `ui/style.css`, IBM Plex Sans in `ui/fonts/`). Editor: undo history (`S.hist`, snapshot of source+steps),
   column menu (`colMenu`), profile row, templates (localStorage `pq_templates`), error help (`errorHelp`/`applyFix`).
 - `install/` – Windows (PowerShell) / Linux installers, `check-windows.ps1` diagnostic.
-- `test/` – `mock-wps.js` (fake WPS object model), `engine.test.js`, `runner.test.js`, `ui.check.js` (Playwright).
+  Add-ons use `window.PQEditor` (API at the end of editor.js: `state, addSteps, showRows, selectStep, changed, undo, onPreview, h…`).
+  Preview cache: `R.makeCache()` / `R.preview(wb, q, queries, cache)` re-runs only from the first changed step (`S.cache`; Reload drops it).
+- `test/` – `mock-wps.js` (fake WPS object model); Node: `engine`, `runner`, `fixes`, `steps21`, `report`, `health` `.test.js` (`npm test`);
+  Playwright: `ui.check.js`, `ui.fixes.js`, `ui.steps21.js`, `ui.report.js`, `ui.health.js` (`npm run test:ui`), helpers `ui-lib.js`, `make-bq.js` (messy BQ maker).
 
 ## Rules when changing code
-- Run `npm test` (Node, no install needed) and `node test/ui.check.js` (needs Playwright) before saying it works.
+- Run `npm test` (Node, no install needed) and `npm run test:ui` (needs Playwright) before saying it works.
 - Avoid very new JS syntax (no `?.`, `??`, object spread): WPS uses an older embedded Chromium.
 - **When releasing a new version, bump the version everywhere** (`PQ_VERSION` in `js/util.js`, every `?v=` in
   `main.js`, `index.html`, `ui/*.html`, `package.json`, `install/install-windows.ps1`, `install/install-linux.sh`).
@@ -56,5 +67,6 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.0.0**.
 - No GitHub Release / tag yet (the cloud session was not allowed to create them) – the user can create `v1.3.0` in the GitHub UI.
 - v2.0.0 not yet tested in real WPS: file dialog (`Application.FileDialog(3)` / `GetOpenFilename`), `Workbooks.Open` while the
   editor dialog is open, `wps.FileSystem.ReadFile` (else CSV is opened by WPS itself), the new layout / fonts / dark theme.
-- Possible next features: multi-column sort in one step, "does not end with" filter, "clean column names" step,
-  Excel-like value-list filter in the column menu, database / web sources.
+- v2.1.0 not yet tested in real WPS: Report on the sheet (IndentLevel, borders, column widths, =SUBTOTAL formulas), drag and drop of
+  fields in the Report builder, clipboard copy in "Steps in words" / "Share query" (falls back to select + Ctrl+C).
+- Possible next features: database / web sources, charts from a Report, report filters (slicers), scheduled refresh.

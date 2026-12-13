@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <title>Query editor</title>
     <script>(function(){var t='light';try{var c=localStorage.getItem('pq_theme');t=(c==='light'||c==='dark')?c:((window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light')}catch(e){}document.documentElement.setAttribute('data-theme',t)})()</script>
-    <link rel="stylesheet" href="style.css?v=2.0.0">
-    <link rel="stylesheet" href="editor.css?v=2.0.0">
+    <link rel="stylesheet" href="style.css?v=2.1.0">
+    <link rel="stylesheet" href="editor.css?v=2.1.0">
 </head>
 <body>
     <div class="app">
@@ -16,7 +16,7 @@
             <div class="grow"></div>
             <span id="saveChip" class="chip-save" title="Shows if this query has changes that are not saved yet"></span>
             <button id="btnSave" title="Save the query in this workbook (does not write the result)">Save</button>
-            <button id="btnLoad" class="primary" title="Save the query and load the result (choose Table, PivotTable, Plain range or Connection only)">Load…</button>
+            <button id="btnLoad" class="primary" title="Save the query and load the result (choose Table, PivotTable, Report, Plain range or Connection only)">Load…</button>
             <div class="more-wrap">
                 <button id="btnMore" class="more-btn" title="More: Minimise, Close, Theme">⋯</button>
                 <div id="moreMenu" class="menu hidden">
@@ -52,6 +52,7 @@
                         <span id="pvTitle">Preview</span>
                         <span id="pvInfo" class="muted"></span>
                         <span class="grow"></span>
+                        <button id="btnReload" class="link small" title="Read the source data again. The preview keeps the data while you edit, so that typing stays quick; it checks for changes when you come back to this window.">Reload</button>
                         <button id="btnProfile" class="link small" title="Show or hide the column profile under the headers: blanks, errors, distinct values, min / max">Profile</button>
                         <button id="btnForm" class="link small" title="Hide or show the step settings on the right"></button>
                     </div>
@@ -76,18 +77,24 @@
                 <input type="text" id="outCell" class="w-cell" value="A1" spellcheck="false">
             </div>
             <div id="ldPivot" class="ldpivot hidden"></div>
+            <div id="ldReport" class="ldreport hidden"></div>
             <div class="row dlg-actions">
+                <span id="ldMsg" class="ld-msg" role="alert"></span>
                 <button id="ldCancel">Cancel</button>
                 <button id="ldGo" class="primary">Load</button>
             </div>
         </div>
     </div>
 
-    <script src="../js/util.js?v=2.0.0"></script>
-    <script src="../js/engine.js?v=2.0.0"></script>
-    <script src="../js/wpsio.js?v=2.0.0"></script>
-    <script src="../js/runner.js?v=2.0.0"></script>
-    <script src="shell.js?v=2.0.0"></script>
-    <script src="editor.js?v=2.0.0"></script>
+    <script src="../js/util.js?v=2.1.0"></script>
+    <script src="../js/engine.js?v=2.1.0"></script>
+    <script src="../js/report.js?v=2.1.0"></script>
+    <script src="../js/health.js?v=2.1.0"></script>
+    <script src="../js/wpsio.js?v=2.1.0"></script>
+    <script src="../js/runner.js?v=2.1.0"></script>
+    <script src="shell.js?v=2.1.0"></script>
+    <script src="editor.js?v=2.1.0"></script>
+    <script src="reportui.js?v=2.1.0"></script>
+    <script src="insight.js?v=2.1.0"></script>
 </body>
 </html>

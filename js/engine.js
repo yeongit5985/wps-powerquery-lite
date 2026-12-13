@@ -37,13 +37,17 @@
 
     function emptyTable() { return { columns: [], rows: [], formats: [] } }
 
-    function findColumn(columns, name) {
+    function findColumn(columns, name, exact) {
         if (name === null || name === undefined) return -1
         const n = String(name).trim()
         let i = columns.indexOf(n)
         if (i >= 0) return i
         const low = n.toLowerCase()
         for (i = 0; i < columns.length; i++) if (String(columns[i]).toLowerCase() === low) return i
+        if (exact) return -1 // column matching in Append and new column names: as before
+        // "PODIUM (Qty)" typed with a space also finds "PODIUM\n(Qty)": every run of white space counts as one space
+        const flat = low.replace(/\s+/g, ' ')
+        for (i = 0; i < columns.length; i++) if (String(columns[i]).trim().toLowerCase().replace(/\s+/g, ' ') === flat) return i
         return -1
     }
 
@@ -73,7 +77,8 @@
         ['qty', 'quantity', 'quan', 'qnty', 'qtty'], ['desc', 'description', 'descr', 'details'], ['amt', 'amount'],
         ['no', 'number', 'num', 'nos', 'nbr'], ['uom', 'unit', 'units', 'unitofmeasure'], ['rate', 'unitrate', 'unitprice', 'price'],
         ['ref', 'reference', 'refno'], ['loc', 'location'], ['dept', 'department'], ['cat', 'category'], ['dt', 'date'],
-        ['remark', 'remarks', 'note', 'notes', 'comment', 'comments'], ['id', 'code', 'itemcode', 'itemid', 'itemno'],
+        ['remark', 'remarks', 'note', 'notes', 'comment', 'comments'], ['id', 'code', 'itemcode', 'itemid'],
+        ['item', 'itemno', 'itemnumber', 'itemnum', 'itemnbr'],
         ['total', 'sum', 'grandtotal'], ['name', 'title'], ['sect', 'section'], ['lvl', 'level', 'floor']
     ]
     function canonKey(key) {
@@ -102,11 +107,30 @@
         }
         return prev[n]
     }
+    // "Item No" -> ['item', 'no']
+    function nameWords(name) {
+        return String(name === null || name === undefined ? '' : name).toLowerCase().split(/[^a-z0-9\u00c0-\uffff]+/).filter(Boolean)
+    }
+    const NUMBER_WORDS = ['no', 'number', 'num', 'nos', 'nbr']
+    // "Item" and "Item No" (the same words, plus only a word like No / Number) are the same thing
+    function sharedWords(a, b) {
+        let wa = nameWords(a), wb = nameWords(b)
+        if (wa.length > wb.length) { const x = wa; wa = wb; wb = x }
+        if (!wa.length || wb.length !== wa.length + 1) return false
+        const rest = wb.slice()
+        for (let i = 0; i < wa.length; i++) {
+            const k = rest.indexOf(wa[i])
+            if (k < 0) return false
+            rest.splice(k, 1)
+        }
+        return NUMBER_WORDS.indexOf(rest[0]) >= 0
+    }
     // 0..1, 1 = same name after cleaning
     function nameSimilarity(a, b) {
         const ka = colKey(a), kb = colKey(b)
         if (!ka || !kb) return 0
         if (ka === kb) return 1
+        if (sharedWords(a, b)) return 0.97 // a shared word beats a synonym ("item no" goes to "Item", not to "Code")
         if (canonKey(ka) === canonKey(kb)) return 0.95
         // small typing differences only ("Sectoin" = "Section"); short names must match exactly or by synonym
         if (Math.min(ka.length, kb.length) < 5) return 0
@@ -134,7 +158,7 @@
             return res
         }
         res.forEach(r => {
-            const i = findColumn(baseCols, r.from)
+            const i = findColumn(baseCols, r.from, true)
             if (i >= 0) { r.to = baseCols[i]; r.how = 'same'; used[i] = true }
         })
         if (by === 'name') return res
@@ -171,7 +195,7 @@
 
     function uniqueName(existing, wanted) {
         let name = wanted, k = 2
-        while (findColumn(existing, name) >= 0) name = wanted + '_' + (k++)
+        while (findColumn(existing, name, true) >= 0) name = wanted + '_' + (k++)
         return name
     }
 
@@ -293,7 +317,7 @@
      */
     function translateFormula(formula, columns, startCol, row) {
         let f = String(formula === null || formula === undefined ? '' : formula).trim()
-        if (!f) throw err('Formula is empty')
+        if (!f || /^=\s*$/.test(f)) throw err('Formula is empty')
         if (f[0] !== '=') f = '=' + f
         let out = ''
         const used = []
@@ -382,6 +406,7 @@
     const STEP_LABELS = {
         append: 'Append tables',
         merge: 'Merge (join)',
+        compare: 'Compare tables', window: 'Running total / rank', validate: 'Check rules', cleannames: 'Clean column names',
         custom: 'Custom column',
         select: 'Choose columns',
         rename: 'Rename column',
@@ -434,7 +459,7 @@
     const FILTER_OPS = {
         eq: 'equals', ne: 'does not equal', gt: 'is greater than', ge: 'is greater than or equal to',
         lt: 'is less than', le: 'is less than or equal to', contains: 'contains', notcontains: 'does not contain',
-        begins: 'begins with', ends: 'ends with', blank: 'is blank', notblank: 'is not blank'
+        begins: 'begins with', notbegins: 'does not begin with', ends: 'ends with', notends: 'does not end with', blank: 'is blank', notblank: 'is not blank'
     }
 
     function stepSummary(step) {
@@ -442,12 +467,12 @@
         switch (s.type) {
             case 'append': return 'Append ' + ((s.sources || []).map(sourceShortName).join(', ') || '(nothing yet)')
             case 'merge': return 'Merge with ' + sourceShortName(s.source) + ' (' + (s.kind || 'left') + ')'
+            case 'compare': case 'window': case 'validate': case 'cleannames': return stepSummary21(s)
             case 'custom': return 'Add "' + (s.name || '?') + '" ' + (s.formula || '')
             case 'select': return 'Keep ' + (s.columns || []).length + ' column(s)'
             case 'rename': return 'Rename "' + (s.from || '?') + '" to "' + (s.to || '?') + '"'
-            case 'filter': return 'Keep rows where ' + (s.column || '?') + ' ' + (FILTER_OPS[s.op] || s.op || '') +
-                (s.op === 'blank' || s.op === 'notblank' ? '' : ' ' + JSON.stringify(s.value === undefined ? '' : s.value))
-            case 'sort': return 'Sort by ' + (s.column || '?') + (s.desc ? ' (Z-A)' : ' (A-Z)')
+            case 'filter': return filterSummary(s)
+            case 'sort': return sortSummary(s)
             case 'dedupe': return 'Remove duplicates' + ((s.columns || []).length ? ' by ' + s.columns.join(', ') : '')
             case 'pivot': return 'Values of ' + (s.column || '?') + ' become columns, ' + (AGGS[s.agg] || s.agg || 'Sum') + ' of ' + (s.values || '?')
             case 'promote': return 'Row 1 becomes the column names'
@@ -517,6 +542,7 @@
         switch (type) {
             case 'append': return { type: 'append', sources: [], sourceColumn: '', matchBy: 'smart', maps: [] }
             case 'merge': return { type: 'merge', source: null, kind: 'left', leftKeys: [''], rightKeys: [''], columns: null, prefix: '', ignoreCase: false }
+            case 'compare': case 'window': case 'validate': case 'cleannames': return newStep21(type)
             case 'custom': return { type: 'custom', name: 'Custom', formula: '=', format: '', asValues: false }
             case 'select': return { type: 'select', columns: null }
             case 'rename': return { type: 'rename', from: '', to: '' }
@@ -724,59 +750,191 @@
         return out
     }
 
-    function filterTest(v, op, target) {
-        switch (op) {
-            case 'blank': return isBlank(v)
-            case 'notblank': return !isBlank(v)
+    // "Filter rows" has more conditions than "If / then": a list of values, and two values
+    const FILTER_OPS_ALL = {}
+    ;['eq', 'ne', 'in', 'notin', 'gt', 'ge', 'lt', 'le', 'between', 'contains', 'notcontains', 'begins', 'notbegins', 'ends', 'notends', 'blank', 'notblank']
+        .forEach(k => { FILTER_OPS_ALL[k] = FILTER_OPS[k] || { in: 'is one of', notin: 'is not one of', between: 'is between' }[k] })
+    // conditions that say "not": with "any column" they must hold for every column
+    const FILTER_NEG = { ne: 1, notin: 1, notcontains: 1, notbegins: 1, notends: 1, notblank: 1 }
+
+    // How a value is matched in a list ("is one of"), the same way as "equals": case ignored, numbers by value, blank = ''.
+    function listKey(v) {
+        if (isBlank(v)) return 'b'
+        const n = toNum(v)
+        return n !== null ? 'n:' + n : 's:' + String(v).toLowerCase()
+    }
+
+    /*
+     * One condition as a function of a cell value.
+     *   fmt   - number format of the column: on a date column a typed date (31/12/2024, 31-Dec-2024, 2024-12-31) is understood
+     *   extra - { value2 } for "between", { values } for "is one of"
+     */
+    function makeFilterTest(op, target, fmt, extra) {
+        extra = extra || {}
+        op = op || 'eq'
+        if (op === 'blank') return v => isBlank(v)
+        if (op === 'notblank') return v => !isBlank(v)
+        const dateCol = looksDateFormat(fmt)
+        if (op === 'in' || op === 'notin') {
+            const set = new Set()
+            ;(Array.isArray(extra.values) ? extra.values : []).forEach(x => {
+                set.add(listKey(x))
+                if (dateCol && typeof x === 'string' && toNum(x) === null) { const d = parseDate(x, 'dmy'); if (d !== null) set.add('n:' + d) }
+            })
+            const want = op === 'in'
+            return v => set.has(listKey(v)) === want
         }
-        const sv = isBlank(v) ? '' : String(v).toLowerCase()
+        if (op === 'between') {
+            const none = x => isBlank(x) || String(x).trim() === ''
+            const lo = none(target) ? null : makeFilterTest('ge', target, fmt), hi = none(extra.value2) ? null : makeFilterTest('le', extra.value2, fmt)
+            return v => !isBlank(v) && (!lo || lo(v)) && (!hi || hi(v))
+        }
         const st = isBlank(target) ? '' : String(target).toLowerCase()
+        const low = v => (isBlank(v) ? '' : String(v).toLowerCase())
+        const ends = v => { const sv = low(v); return st.length <= sv.length && sv.slice(sv.length - st.length) === st }
         switch (op) {
-            case 'contains': return sv.indexOf(st) >= 0
-            case 'notcontains': return sv.indexOf(st) < 0
-            case 'begins': return sv.indexOf(st) === 0
-            case 'ends': return st.length <= sv.length && sv.slice(sv.length - st.length) === st
+            case 'contains': return v => low(v).indexOf(st) >= 0
+            case 'notcontains': return v => low(v).indexOf(st) < 0
+            case 'begins': return v => low(v).indexOf(st) === 0
+            case 'notbegins': return v => low(v).indexOf(st) !== 0
+            case 'ends': return ends
+            case 'notends': return v => !ends(v)
         }
-        let c
-        if (isBlank(v) || isBlank(target)) c = (isBlank(v) && isBlank(target)) ? 0 : (isBlank(v) ? -1 : 1)
-        else {
-            let tv = target
-            if (typeof v === 'number' && toNum(target) === null) {
-                const ser = isoDateToSerial(target)
-                if (ser !== null) tv = ser
+        if (!{ eq: 1, ne: 1, gt: 1, ge: 1, lt: 1, le: 1 }[op]) throw err('Filter: unknown condition ' + op)
+        const tBlank = isBlank(target)
+        // a typed date: any usual way on a date column (day first), yyyy-mm-dd on other number columns
+        let ser = null
+        if (!tBlank && toNum(target) === null) ser = dateCol ? parseDate(target, 'dmy') : isoDateToSerial(target)
+        return v => {
+            const vb = isBlank(v)
+            let c
+            if (vb || tBlank) c = (vb && tBlank) ? 0 : (vb ? -1 : 1)
+            else {
+                let vv = v, tv = target
+                if (ser !== null) {
+                    if (typeof v === 'number') { tv = ser; if (dateCol) vv = Math.floor(v) } // a time of day is ignored
+                    else if (dateCol && typeof v === 'string') { const pv = parseDate(v, 'dmy'); if (pv !== null) { vv = pv; tv = ser } }
+                }
+                c = compare(vv, tv)
             }
-            c = compare(v, tv)
+            switch (op) {
+                case 'eq': return c === 0
+                case 'ne': return c !== 0
+                case 'gt': return !vb && c > 0
+                case 'ge': return !vb && c >= 0
+                case 'lt': return !vb && c < 0
+            }
+            return !vb && c <= 0
         }
-        switch (op) {
-            case 'eq': return c === 0
-            case 'ne': return c !== 0
-            case 'gt': return !isBlank(v) && c > 0
-            case 'ge': return !isBlank(v) && c >= 0
-            case 'lt': return !isBlank(v) && c < 0
-            case 'le': return !isBlank(v) && c <= 0
-        }
-        throw err('Filter: unknown condition ' + op)
     }
 
+    function filterTest(v, op, target, fmt, extra) { return makeFilterTest(op, target, fmt, extra)(v) }
+
+    /*
+     * Filter: { column, op, value, value2, values, more: [{ join: 'and' | 'or', op, value, value2, values }] }
+     *   column '*' = any column (a "not" condition must then hold for every column).
+     *   More conditions are added from the top: (first AND / OR second) AND / OR third.
+     */
     function stepFilter(t, s) {
-        const i = mustColumn(t, s.column, 'Filter')
-        const out = cloneTable(t)
-        out.rows = out.rows.filter(r => filterTest(r[i], s.op || 'eq', s.value))
-        return out
+        const any = s.column === '*'
+        const idx = any ? t.columns.map((c, i) => i) : [mustColumn(t, s.column, 'Filter')]
+        const conds = [s].concat((s.more || []).filter(m => m && m.op))
+        const tests = conds.map((c, k) => {
+            const op = c.op || 'eq'
+            const fns = idx.map(i => makeFilterTest(op, c.value, t.formats[i], c))
+            const neg = !!FILTER_NEG[op], i0 = idx[0], f0 = fns[0]
+            return {
+                or: k > 0 && c.join === 'or',
+                fn: !any ? r => f0(r[i0]) : r => {
+                    for (let j = 0; j < fns.length; j++) { const ok = fns[j](r[idx[j]]); if (neg ? !ok : ok) return !neg }
+                    return neg
+                }
+            }
+        })
+        const rows = []
+        t.rows.forEach(r => {
+            let ok = tests[0].fn(r)
+            for (let k = 1; k < tests.length; k++) ok = tests[k].or ? (ok || tests[k].fn(r)) : (ok && tests[k].fn(r))
+            if (ok) rows.push(r.slice())
+        })
+        return { columns: t.columns.slice(), rows: rows, formats: t.formats.slice() }
     }
 
-    function stepSort(t, s) {
-        const i = mustColumn(t, s.column, 'Sort')
-        const out = cloneTable(t)
-        const dir = s.desc ? -1 : 1
-        const idx = out.rows.map((r, k) => k)
-        idx.sort((a, b) => {
-            const va = out.rows[a][i], vb = out.rows[b][i]
-            if (isBlank(va) !== isBlank(vb)) return isBlank(va) ? 1 : -1 // blanks always last
-            return (compare(va, vb) * dir) || (a - b)
+    function filterCondText(c) {
+        const op = c.op || 'eq', label = FILTER_OPS_ALL[op] || op
+        const q = v => JSON.stringify(v === undefined || v === null ? '' : v)
+        if (op === 'blank' || op === 'notblank') return label
+        if (op === 'in' || op === 'notin') {
+            const vals = (Array.isArray(c.values) ? c.values : []).map(v => (isBlank(v) ? '(blank)' : String(v)))
+            return label + ' ' + (vals.length > 3 ? vals.slice(0, 3).join(', ') + ' +' + (vals.length - 3) : vals.join(', ') || '(nothing ticked)')
+        }
+        if (op === 'between') return label + ' ' + q(c.value) + ' and ' + q(c.value2)
+        return label + ' ' + q(c.value)
+    }
+    function filterSummary(s) {
+        return 'Keep rows where ' + (s.column === '*' ? 'any column' : (s.column || '?')) + ' ' + filterCondText(s) +
+            (s.more || []).filter(m => m && m.op).map(m => (m.join === 'or' ? ' or ' : ' and ') + filterCondText(m)).join('')
+    }
+
+    // The different values of a column with how many rows have each (for the tick list of "is one of"). Sorted, blank first.
+    function distinctValues(t, col, max) {
+        const i = findColumn(t.columns, col)
+        const map = new Map()
+        if (i < 0) return { values: [], total: 0 }
+        t.rows.forEach(r => {
+            const k = listKey(r[i])
+            const e = map.get(k)
+            if (e) e.count++; else map.set(k, { value: isBlank(r[i]) ? '' : r[i], count: 1 })
         })
-        out.rows = idx.map(k => out.rows[k])
-        return out
+        const list = Array.from(map.values())
+        list.sort((a, b) => (isBlank(a.value) ? (isBlank(b.value) ? 0 : -1) : isBlank(b.value) ? 1 : sortCompare(a.value, b.value)))
+        return { values: max && list.length > max ? list.slice(0, max) : list, total: list.length }
+    }
+
+    /*
+     * Sort order for cells of mixed kinds: numbers and numeric text first (smallest to largest), then text (A-Z, case ignored),
+     * then FALSE / TRUE; blank cells are always last (also for Z-A). "compare" above is kept for filters and merges.
+     */
+    function sortClass(v) {
+        if (isBlank(v)) return 3
+        if (typeof v === 'boolean') return 2
+        return toNum(v) !== null ? 0 : 1
+    }
+    function sortValue(v, cls) { return cls === 0 ? toNum(v) : cls === 2 ? (v ? 1 : 0) : cls === 1 ? String(v).toLowerCase() : 0 }
+    function sortCompare(a, b, desc) {
+        const ca = sortClass(a), cb = sortClass(b)
+        if (ca === 3 || cb === 3) return ca === cb ? 0 : (ca === 3 ? 1 : -1)
+        let c = ca - cb
+        if (!c) { const x = sortValue(a, ca), y = sortValue(b, cb); c = x < y ? -1 : x > y ? 1 : 0 }
+        return desc ? -c : c
+    }
+
+    // Sort: { column, desc, more: [{ column, desc }] } - "more" are the 2nd, 3rd ... sort levels. Rows that are equal keep their order.
+    function stepSort(t, s) {
+        const levels = [{ column: s.column, desc: s.desc }].concat((s.more || []).filter(m => m && !isBlank(m.column)))
+        const plan = levels.map((l, k) => {
+            const i = mustColumn(t, l.column, k ? 'Sort (level ' + (k + 1) + ')' : 'Sort')
+            const cls = new Array(t.rows.length), key = new Array(t.rows.length)
+            t.rows.forEach((r, n) => { cls[n] = sortClass(r[i]); key[n] = sortValue(r[i], cls[n]) })
+            return { cls: cls, key: key, desc: !!l.desc }
+        })
+        const idx = t.rows.map((r, k) => k)
+        idx.sort((a, b) => {
+            for (let k = 0; k < plan.length; k++) {
+                const p = plan[k], ca = p.cls[a], cb = p.cls[b]
+                if (ca === 3 || cb === 3) { if (ca === cb) continue; return ca === 3 ? 1 : -1 } // blanks always last
+                let c = ca - cb
+                if (!c) { const x = p.key[a], y = p.key[b]; c = x < y ? -1 : x > y ? 1 : 0 }
+                if (c) return p.desc ? -c : c
+            }
+            return a - b
+        })
+        return { columns: t.columns.slice(), rows: idx.map(k => t.rows[k].slice()), formats: t.formats.slice() }
+    }
+
+    function sortSummary(s) {
+        const one = l => (l.column || '?') + (l.desc ? ' (Z-A)' : ' (A-Z)')
+        return 'Sort by ' + [s].concat((s.more || []).filter(m => m && !isBlank(m.column))).map(one).join(', then ')
     }
 
     function stepDedupe(t, s) {
@@ -793,6 +951,12 @@
         return out
     }
 
+    function sumOf(nums) {
+        let s = 0
+        for (let i = 0; i < nums.length; i++) s += nums[i]
+        return s
+    }
+
     function aggregate(list, agg) {
         const vals = list.filter(v => !isBlank(v))
         switch (agg) {
@@ -801,13 +965,18 @@
             case 'first': return vals.length ? vals[0] : null
             case 'join': return vals.length ? vals.map(String).join(', ') : null
         }
-        const nums = vals.map(toNum).filter(n => n !== null)
+        // text numbers count too ("1,200.50", "RM 50"); TRUE / FALSE, errors and other text do not
+        const nums = []
+        for (let i = 0; i < vals.length; i++) {
+            const n = typeof vals[i] === 'boolean' ? null : parseNumberLoose(vals[i])
+            if (n !== null) nums.push(n)
+        }
         if (!nums.length) return null
         switch (agg) {
-            case 'sum': return nums.reduce((a, b) => a + b, 0)
-            case 'avg': return nums.reduce((a, b) => a + b, 0) / nums.length
-            case 'min': return Math.min.apply(null, nums)
-            case 'max': return Math.max.apply(null, nums)
+            case 'sum': return cleanNum(sumOf(nums))
+            case 'avg': return cleanNum(sumOf(nums)) / nums.length
+            case 'min': return nums.reduce((a, b) => (b < a ? b : a), nums[0])
+            case 'max': return nums.reduce((a, b) => (b > a ? b : a), nums[0])
         }
         throw err('Pivot: unknown summary ' + agg)
     }
@@ -831,7 +1000,7 @@
         const heads = [], headIdx = new Map()
         t.rows.forEach(r => {
             const k = normKey(r[pi], false)
-            if (!headIdx.has(k)) { headIdx.set(k, heads.length); heads.push(isBlank(r[pi]) ? '(blank)' : String(r[pi]).trim()) }
+            if (!headIdx.has(k)) { headIdx.set(k, heads.length); heads.push(isBlank(r[pi]) ? '(blank)' : (textOf(r[pi], t.formats[pi]).trim() || '(blank)')) }
         })
         if (heads.length > 2000) throw err('Pivot: too many new columns (' + heads.length + '). Pick a column with fewer different values.')
 
@@ -861,7 +1030,7 @@
             formats.push(agg === 'join' ? null : vf)
             rows.forEach(r => {
                 const nums = r.slice(gi.length).map(toNum).filter(n => n !== null)
-                r.push(nums.length ? nums.reduce((a, b) => a + b, 0) : null)
+                r.push(nums.length ? cleanNum(sumOf(nums)) : null)
             })
         }
         return { columns, rows, formats }
@@ -900,8 +1069,8 @@
 
     // First data row becomes the header row.
     function stepPromote(t) {
-        if (!t.rows.length) throw err('Use first row as headers: the table has no rows')
-        const first = t.rows[0].map(v => (typeof v === 'number' ? String(Math.round(v * 1e10) / 1e10) : v))
+        if (!t.rows.length) return cloneTable(t) // nothing to use: the table stays empty (no error, so later steps still open)
+        const first = t.rows[0].map((v, i) => (typeof v === 'number' || typeof v === 'boolean' ? textOf(v, t.formats[i]) : v))
         const out = cloneTable(t)
         out.columns = makeHeaders(first)
         out.rows = out.rows.slice(1)
@@ -970,20 +1139,37 @@
         if (typeof v === 'number') return isFinite(v) ? v : null
         if (typeof v === 'boolean') return v ? 1 : 0
         if (isBlank(v)) return null
-        let s = String(v).trim().replace(/[\s ]/g, '')
-        let neg = false, pct = false
-        if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1) }
-        if (/%$/.test(s)) { pct = true; s = s.slice(0, -1) }
-        s = s.replace(/^(RM|MYR|USD|SGD|EUR|GBP|US\$|S\$|\$|€|£|¥|₹)(?=[-+]?[\d.])/i, '') // currency in front
-        if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s.replace(/^[-+]/, ''))) s = s.replace(/,/g, '')
-        let n = toNum(s)
+        let s = String(v).replace(/ /g, ' ').trim()
+        let neg = false, pct = false, sign = ''
+        if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1).trim() }
+        if (/%$/.test(s)) { pct = true; s = s.slice(0, -1).trim() }
+        let m = /^([-+])\s*/.exec(s) // a sign may come before the currency ("-RM 50") ...
+        if (m) { sign = m[1]; s = s.slice(m[0].length) }
+        m = /^(RM|MYR|USD|SGD|EUR|GBP|US\$|S\$|\$|€|£|¥|₹)\s*(?=[-+]?\s*[\d.])/i.exec(s) // currency in front
+        if (m) s = s.slice(m[0].length)
+        if (!sign && (m = /^([-+])\s*/.exec(s))) { sign = m[1]; s = s.slice(m[0].length) } // ... or after it ("RM -50")
+        if (/\s/.test(s)) {
+            // spaces inside the digits: only as a 1 000 separator. "+60 12" is a phone number, not 6012
+            if (!/^\d{1,3}( \d{3})+(\.\d*)?$/.test(s)) return null
+            s = s.replace(/ /g, '')
+        }
+        if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s)) s = s.replace(/,/g, '')
+        if (/^[-+]/.test(s)) return null
+        let n = toNum(sign + s)
         if (n === null) return null
         if (neg) n = -n
         if (pct) n = cleanNum(n / 100)
         return n
     }
 
-    const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 }
+    const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
+        mac: 3, mei: 5, ogo: 8, okt: 10, dis: 12 } // Malay: Mac, Mei, Ogos, Oktober, Disember (looked up by the first 3 letters)
+
+    // 20241231 -> date serial (only for 1900-01-01 .. 2099-12-31, so real serial numbers are never taken for this)
+    function ymdSerial(n) {
+        if (!(n >= 19000101 && n <= 20991231) || n !== Math.floor(n)) return null
+        return dateSerial(Math.floor(n / 10000), Math.floor(n / 100) % 100, n % 100)
+    }
 
     function dateSerial(y, m, d) {
         if (y < 100) y += y < 50 ? 2000 : 1900
@@ -1000,9 +1186,13 @@
      * Understands 2024-12-31, 31/12/2024, 31.12.24, 31-Dec-2024, 31 December 2024, Dec 31, 2024.
      */
     function parseDate(v, order) {
-        if (typeof v === 'number') return isFinite(v) && v > 0 ? Math.floor(v) : null
+        if (typeof v === 'number') {
+            if (v >= 19000101 && v <= 20991231) return ymdSerial(v) // a date typed as the number 20241231
+            return isFinite(v) && v > 0 ? Math.floor(v) : null
+        }
         if (isBlank(v) || typeof v !== 'string') return null
         const s = v.trim().replace(/\s+\d{1,2}:\d{2}(:\d{2})?(\s*[ap]m)?$/i, '') // a time part is ignored
+        if (/^\d{8}$/.test(s)) return ymdSerial(+s)
         let m = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/.exec(s)
         if (m) return dateSerial(+m[1], +m[2], +m[3])
         m = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2}|\d{4})$/.exec(s)
@@ -1063,7 +1253,7 @@
         })
         const groups = [], index = new Map()
         t.rows.forEach(r => {
-            const k = rowKey(r, gi, false)
+            const k = rowKey(r, gi, !!s.ignoreCase) // ignoreCase: "M2" and "m2" are one group (shown as the first one found)
             let g = index.get(k)
             if (g === undefined) { g = groups.length; index.set(k, g); groups.push({ keys: gi.map(i => r[i]), rows: [] }) }
             groups[g].rows.push(r)
@@ -1305,6 +1495,25 @@
             t.rows.forEach(r => { if (!isBlank(r[i]) && convertValue(r[i], t.formats[i], s) === null) bad++ })
         })
         return bad
+    }
+
+    // The filled cells that cannot be changed, as [row index, column index] (at most "max"), for "Show these rows".
+    function changeTypeBadCells(t, s, max) {
+        const out = []
+        if (!t || !TYPES[s.to]) return out
+        const idx = []
+        ;(s.columns || []).forEach(c => { const i = findColumn(t.columns, c); if (i >= 0 && idx.indexOf(i) < 0) idx.push(i) })
+        for (let k = 0; k < t.rows.length; k++) {
+            const r = t.rows[k]
+            for (let j = 0; j < idx.length; j++) {
+                const i = idx[j]
+                if (!isBlank(r[i]) && convertValue(r[i], t.formats[i], s) === null) {
+                    out.push([k, i])
+                    if (max && out.length >= max) return out
+                }
+            }
+        }
+        return out
     }
 
     function stepChangeType(t, s) {
@@ -1702,7 +1911,7 @@
 
     // --- Transpose ---
 
-    function headerText(v) { return typeof v === 'number' ? numText(v) : v }
+    function headerText(v, fmt) { return typeof v === 'number' || typeof v === 'boolean' ? textOf(v, fmt) : v }
 
     function stepTranspose(t, s) {
         if (!t.columns.length) return cloneTable(t)
@@ -1710,7 +1919,7 @@
         if (s.useNames !== false) {
             // like: headers to first row -> transpose -> first row to headers
             if (t.rows.length > 5000) throw err('Transpose: too many rows (' + t.rows.length + ') to become columns')
-            columns = makeHeaders([t.columns[0]].concat(t.rows.map(r => headerText(r[0]))))
+            columns = makeHeaders([t.columns[0]].concat(t.rows.map(r => headerText(r[0], t.formats[0]))))
             rows = t.columns.slice(1).map((c, j) => [c].concat(t.rows.map(r => r[j + 1])))
         } else {
             if (t.rows.length > 5000) throw err('Transpose: too many rows (' + t.rows.length + ') to become columns')
@@ -1798,35 +2007,639 @@
             let v = elseCol >= 0 ? r[elseCol] : elseVal
             for (let k = 0; k < plan.length; k++) {
                 const p = plan[k]
-                if (filterTest(r[p.col], p.op, p.valCol >= 0 ? r[p.valCol] : p.value)) { v = p.outCol >= 0 ? r[p.outCol] : p.output; break }
+                if (filterTest(r[p.col], p.op, p.valCol >= 0 ? r[p.valCol] : p.value, t.formats[p.col])) { v = p.outCol >= 0 ? r[p.outCol] : p.output; break }
             }
             r.push(v === undefined ? null : v)
         })
         // a copied column keeps its number format when every rule copies the same column
+        // (results typed as a value must be blank: a typed number or text has no date / money format)
         const copied = plan.map(p => p.outCol).concat([elseCol]).filter(c => c >= 0)
-        if (copied.length && copied.every(c => c === copied[0]) && plan.every(p => p.outCol >= 0) && elseCol >= 0) out.formats[out.columns.length - 1] = t.formats[copied[0]] || null
+        const typedBlank = plan.every(p => p.outCol >= 0 || isBlank(p.output)) && (elseCol >= 0 || isBlank(elseVal))
+        if (copied.length && copied.every(c => c === copied[0]) && typedBlank) out.formats[out.columns.length - 1] = t.formats[copied[0]] || null
         return out
     }
+
+    // ---------- 2.1: compare tables, running total / rank, check rules, clean column names ----------
+
+    // Numbers for the count line of a form ("12 changed · 3 added"), kept beside the result table. Not saved, not copied.
+    const STEP_INFO = new WeakMap()
+    function stepInfo(table) { return (table && STEP_INFO.get(table)) || null }
+
+    function squash(s) { return String(s).replace(/\s+/g, ' ').replace(/^ | $/g, '') }
+
+    // A cell as a number: real numbers and text numbers ("1,200.50", "RM 50", "(150)", "12%"). TRUE / FALSE, errors, other text: null.
+    function cellNum(v) {
+        if (typeof v === 'number') return isFinite(v) ? v : null
+        return typeof v === 'string' ? parseNumberLoose(v) : null
+    }
+
+    // 1250 -> "1,250.00" (for messages)
+    function numWords(n, dec) {
+        const txt = Math.abs(n).toFixed(dec === undefined ? 2 : dec), p = txt.split('.')
+        p[0] = groupThousands(p[0])
+        return (n < 0 && /[1-9]/.test(txt) ? '-' : '') + p.join('.')
+    }
+    // 1250.5 -> "1,250.5" (only the decimals it needs, at most 4)
+    function numPlain(n) {
+        const txt = String(Math.round(Math.abs(n) * 1e4) / 1e4)
+        if (/e/i.test(txt)) return String(n)
+        const p = txt.split('.')
+        p[0] = groupThousands(p[0])
+        return (n < 0 && /[1-9]/.test(txt) ? '-' : '') + p.join('.')
+    }
+    // A cell as a person reads it, with its number format ("1,250.00", "31/12/2024")
+    function showText(v, fmt) {
+        if (isBlank(v)) return '(blank)'
+        if (typeof v === 'number' && fmt && !/^general$/i.test(fmt)) {
+            try { return formatSample(v, fmt).replace(/ \(red\)$/, '') } catch (e) { /* plain text below */ }
+        }
+        return textOf(v, fmt)
+    }
+    function tolOf(v, dflt, where) {
+        if (isBlank(v) || String(v).trim() === '') return dflt
+        const n = cellNum(v)
+        if (n === null || n < 0) throw err(where + ': the tolerance must be a number, 0 or more')
+        return n
+    }
+
+    function newStep21(type) {
+        switch (type) {
+            case 'compare': return { type: 'compare', source: null, leftKeys: [''], rightKeys: [''], side: 'new', columns: null,
+                ignoreCase: false, ignoreSpaces: false, tolerance: 0.005, show: 'changes', layout: 'side', statusName: 'Status' }
+            case 'window': return { type: 'window', op: 'runtotal', column: '', groupBy: [], name: '', n: 3 }
+            case 'validate': return { type: 'validate', name: 'Issues', only: 'all', rules: [{ kind: 'notblank', columns: [] }] }
+        }
+        return { type: 'cleannames', spaces: true, lineBreaks: true, symbols: false, case: 'keep' }
+    }
+
+    function stepSummary21(s) {
+        switch (s.type) {
+            case 'compare': {
+                const keys = (s.leftKeys || []).filter(k => !isBlank(k)).map(squash)
+                return 'Compare with ' + sourceShortName(s.source) + (keys.length ? ' by ' + listShort(keys) : '') +
+                    (s.show === 'all' ? ', all rows' : ', changes only')
+            }
+            case 'window': return '"' + (String(s.name || '').trim() || windowName(s)) + '"' +
+                ((s.groupBy || []).length ? ', restart for each ' + listShort(s.groupBy.map(squash)) : '')
+            case 'validate': {
+                const rules = (s.rules || []).filter(Boolean)
+                return '"' + (s.name || 'Issues') + '": ' + (rules.map(validateRuleText).join('; ') || '(no rules yet)') +
+                    (s.only === 'bad' ? ' · only rows with a problem' : s.only === 'good' ? ' · only rows without a problem' : '')
+            }
+        }
+        const parts = []
+        if (s.lineBreaks !== false) parts.push('line breaks')
+        if (s.spaces !== false) parts.push('extra spaces')
+        if (s.symbols) parts.push('symbols')
+        return 'All column names: ' + (parts.length ? 'remove ' + parts.join(', ') : 'no cleaning') +
+            (s.case === 'upper' ? ', UPPER CASE' : s.case === 'lower' ? ', lower case' : s.case === 'proper' ? ', Capitalize Each Word' : '')
+    }
+
+    // --- Compare tables ---
+
+    const COMPARE_WORDS = { added: 'Added', removed: 'Removed', changed: 'Changed', same: 'Same' }
+
+    // For Compare a code with leading zeros ("007") is text, not the number 7
+    function compareNum(v) {
+        if (typeof v === 'number') return isFinite(v) ? v : null
+        if (typeof v !== 'string' || !/\d/.test(v) || /^\s*[-+]?0\d/.test(v)) return null
+        return parseNumberLoose(v)
+    }
+
+    // Which column of the second table goes with each non-key column of this table (other: null = no such column there).
+    function comparePairs(leftCols, rightCols, leftKeys, rightKeys) {
+        const li = (leftKeys || []).map(k => findColumn(leftCols, k)), ri = (rightKeys || []).map(k => findColumn(rightCols, k))
+        const lrest = leftCols.filter((c, i) => li.indexOf(i) < 0), rrest = rightCols.filter((c, i) => ri.indexOf(i) < 0)
+        return matchColumns(rrest, lrest, 'smart').map(m => ({ column: m.from, other: m.to, how: m.how }))
+    }
+
+    /*
+     * Compare this table with another one by key columns.
+     *   s.side: this table is the 'new' (default) or the 'old' version.
+     *   Rows with the same key are paired in order (1st with 1st, 2nd with 2nd); extra ones are Added / Removed.
+     *   Rows come out in the order of the new table. A removed row is placed after the row that was above it in the
+     *   old table (so a removed item stays inside its section); removed rows from the very top come first.
+     */
+    function stepCompare(t, s, ctx) {
+        if (!s.source) throw err('Compare tables: pick the second table')
+        const other = ctx.resolveSource(s.source)
+        const li = [], ri = []
+        const nk = Math.max((s.leftKeys || []).length, (s.rightKeys || []).length)
+        for (let k = 0; k < nk; k++) {
+            const a = (s.leftKeys || [])[k], b = (s.rightKeys || [])[k]
+            if (isBlank(a) && isBlank(b)) continue
+            if (isBlank(a) || isBlank(b)) throw err('Compare tables: pick matching key columns for both tables')
+            li.push(mustColumn(t, a, 'Compare (this table)'))
+            ri.push(mustColumn(other, b, 'Compare (second table)'))
+        }
+        if (!li.length) throw err('Compare tables: pick matching key columns for both tables')
+        const W = t.columns.length
+        const mate = {} // column of this table -> column of the second table
+        comparePairs(t.columns, other.columns, li.map(i => t.columns[i]), ri.map(i => other.columns[i])).forEach(p => {
+            if (p.other !== null) mate[t.columns.indexOf(p.column)] = other.columns.indexOf(p.other)
+        })
+        li.forEach((i, k) => { mate[i] = ri[k] })
+        let cmp
+        if (Array.isArray(s.columns)) {
+            cmp = []
+            s.columns.forEach(c => {
+                const i = mustColumn(t, c, 'Compare (this table)')
+                if (li.indexOf(i) >= 0 || cmp.indexOf(i) >= 0) return
+                if (mate[i] === undefined) throw err('Compare tables: the second table has no column like "' + squash(t.columns[i]) + '". Untick it under "Columns to compare".')
+                cmp.push(i)
+            })
+            cmp.sort((a, b) => a - b)
+        } else cmp = t.columns.map((c, i) => i).filter(i => li.indexOf(i) < 0 && mate[i] !== undefined)
+        const tol = tolOf(s.tolerance, 0.005, 'Compare tables')
+        const ic = !!s.ignoreCase, isp = !!s.ignoreSpaces
+        const layout = s.layout === 'text' ? 'text' : 'side'
+        const thisNew = s.side !== 'old'
+        const N = thisNew ? t : other, O = thisNew ? other : t
+        // where each column of this table sits in a row of the new / the old table (-1 = not there)
+        const nAt = [], oAt = []
+        for (let i = 0; i < W; i++) {
+            const m = mate[i] === undefined ? -1 : mate[i]
+            nAt.push(thisNew ? i : m)
+            oAt.push(thisNew ? m : i)
+        }
+        const keyOf = (row, at) => {
+            let k = ''
+            for (let j = 0; j < li.length; j++) {
+                let x = normKey(row[at[li[j]]], ic)
+                if (isp) x = squash(x)
+                k += (j ? '\u0001' : '') + x
+            }
+            return k
+        }
+        const keyText = (row, at) => li.map(i => (isBlank(row[at[i]]) ? '(blank)' : textOf(row[at[i]], t.formats[i]))).join(' / ')
+
+        // pair the rows: a Map on the keys of the old table, used up in order
+        const oldQ = new Map(), dups = new Set()
+        let dupExample = null
+        O.rows.forEach((r, j) => {
+            const k = keyOf(r, oAt), q = oldQ.get(k)
+            if (q) { q.list.push(j); if (!dups.has(k)) { dups.add(k); dupExample = dupExample || keyText(r, oAt) } }
+            else oldQ.set(k, { list: [j], pos: 0 })
+        })
+        const pair = new Array(N.rows.length), usedBy = new Array(O.rows.length)
+        for (let j = 0; j < usedBy.length; j++) usedBy[j] = -1
+        const seenNew = new Set()
+        N.rows.forEach((r, i) => {
+            const k = keyOf(r, nAt)
+            if (seenNew.has(k)) { if (!dups.has(k)) { dups.add(k); dupExample = dupExample || keyText(r, nAt) } } else seenNew.add(k)
+            const q = oldQ.get(k)
+            if (q && q.pos < q.list.length) { const j = q.list[q.pos++]; pair[i] = j; usedBy[j] = i } else pair[i] = -1
+        })
+
+        // number columns get a "(diff)" column (dates and mostly-text columns do not)
+        const isNum = {}
+        if (layout === 'side') cmp.forEach(i => {
+            if (looksDateFormat(t.formats[i]) || looksDateFormat(other.formats[mate[i]])) return
+            let nums = 0, filled = 0
+            const scan = (rows, at) => {
+                for (let k = 0; k < rows.length; k++) {
+                    const v = rows[k][at]
+                    if (isBlank(v)) continue
+                    filled++
+                    if (compareNum(v) !== null) nums++
+                }
+            }
+            scan(N.rows, nAt[i])
+            scan(O.rows, oAt[i])
+            isNum[i] = nums > 0 && nums * 2 >= filled
+        })
+
+        // the new columns never take the name of a column of this table
+        const names = t.columns.slice()
+        const take = wanted => { const n = uniqueName(names, wanted); names.push(n); return n }
+        const columns = [take(String(s.statusName || '').trim() || 'Status'), take('Changed columns')]
+        const formats = [null, null]
+        const parts = []
+        const isCmp = {}
+        cmp.forEach(i => { isCmp[i] = true })
+        for (let i = 0; i < W; i++) {
+            const fmt = t.formats[i] || (mate[i] !== undefined ? other.formats[mate[i]] : null) || null
+            if (!isCmp[i] || layout === 'text') {
+                columns.push(t.columns[i]); formats.push(fmt); parts.push({ kind: isCmp[i] ? 'text' : 'plain', i: i, fmt: fmt })
+                continue
+            }
+            columns.push(take(t.columns[i] + ' (old)')); formats.push(fmt); parts.push({ kind: 'old', i: i })
+            columns.push(take(t.columns[i] + ' (new)')); formats.push(fmt); parts.push({ kind: 'new', i: i })
+            if (isNum[i]) { columns.push(take(t.columns[i] + ' (diff)')); formats.push(fmt); parts.push({ kind: 'diff', i: i }) }
+        }
+
+        const sameCell = (a, b) => {
+            const ab = isp ? blankish(a) : isBlank(a), bb = isp ? blankish(b) : isBlank(b)
+            if (ab || bb) return ab && bb
+            if (a === b) return true
+            const na = compareNum(a), nb = compareNum(b)
+            if (na !== null && nb !== null) return Math.abs(na - nb) <= tol + 1e-9
+            let sa = typeof a === 'string' ? a : textOf(a, null), sb = typeof b === 'string' ? b : textOf(b, null)
+            if (isp) { sa = squash(sa); sb = squash(sb) }
+            if (ic) { sa = sa.toLowerCase(); sb = sb.toLowerCase() }
+            return sa === sb
+        }
+        const counts = { changed: 0, added: 0, removed: 0, same: 0 }
+        const showAll = s.show === 'all'
+        const rows = [], chg = new Array(W)
+        const emit = (nr, or) => {
+            let status
+            if (nr && or) {
+                let any = false
+                for (let c = 0; c < cmp.length; c++) {
+                    const i = cmp[c]
+                    chg[i] = !sameCell(or[oAt[i]], nr[nAt[i]])
+                    if (chg[i]) any = true
+                }
+                status = any ? 'changed' : 'same'
+            } else status = nr ? 'added' : 'removed'
+            counts[status]++
+            if (status === 'same' && !showAll) return
+            const row = [COMPARE_WORDS[status], status === 'changed' ? cmp.filter(i => chg[i]).map(i => squash(t.columns[i])).join(', ') : null]
+            for (let p = 0; p < parts.length; p++) {
+                const part = parts[p], i = part.i
+                const nv = nr && nAt[i] >= 0 ? nr[nAt[i]] : undefined, ov = or && oAt[i] >= 0 ? or[oAt[i]] : undefined
+                let v
+                switch (part.kind) {
+                    case 'old': v = ov; break
+                    case 'new': v = nv; break
+                    case 'diff': {
+                        const a = compareNum(ov), b = compareNum(nv)
+                        v = a === null && b === null ? null : cleanNum((b || 0) - (a || 0)) // a missing side counts as 0, so the column adds up
+                        break
+                    }
+                    case 'text':
+                        if (status === 'changed' && chg[i]) { v = showText(ov, part.fmt) + ' → ' + showText(nv, part.fmt); break }
+                    // falls through
+                    default: v = nv !== undefined ? nv : ov
+                }
+                row.push(v === undefined ? null : v)
+            }
+            rows.push(row)
+        }
+        const after = new Array(N.rows.length), top = []
+        let last = -1
+        for (let j = 0; j < O.rows.length; j++) {
+            if (usedBy[j] >= 0) { last = usedBy[j]; continue }
+            if (last < 0) top.push(j); else (after[last] || (after[last] = [])).push(j)
+        }
+        top.forEach(j => emit(null, O.rows[j]))
+        N.rows.forEach((r, i) => {
+            emit(r, pair[i] >= 0 ? O.rows[pair[i]] : null)
+            if (after[i]) after[i].forEach(j => emit(null, O.rows[j]))
+        })
+        const out = { columns: columns, rows: rows, formats: formats }
+        STEP_INFO.set(out, {
+            changed: counts.changed, added: counts.added, removed: counts.removed, same: counts.same,
+            dupKeys: dups.size, dupExample: dupExample, compared: cmp.map(i => t.columns[i])
+        })
+        return out
+    }
+
+    // --- Running total / rank ---
+
+    const WINDOW_OPS = {
+        runtotal: 'Running total', runcount: 'Running count (1, 2, 3…)', pcttotal: '% of total', pctgroup: '% of group total',
+        cumpct: 'Cumulative %', rankdesc: 'Rank (largest = 1)', rankasc: 'Rank (smallest = 1)',
+        diff: 'Difference from the previous row', pctchange: '% change from the previous row',
+        prev: 'Previous value', next: 'Next value', movavg: 'Moving average of N rows'
+    }
+    const WINDOW_SHORT = {
+        runtotal: 'Running total', pcttotal: '% of total', pctgroup: '% of group', cumpct: 'Cumulative %', rankdesc: 'Rank', rankasc: 'Rank',
+        diff: 'Change', pctchange: '% change', prev: 'Previous', next: 'Next', movavg: 'Moving average'
+    }
+    // The name the new column gets when the name box is empty
+    function windowName(s) {
+        s = s || {}
+        const op = s.op || 'runtotal'
+        if (op === 'runcount') return 'Running count'
+        return (WINDOW_SHORT[op] || op) + ' of ' + (isBlank(s.column) ? '?' : squash(s.column))
+    }
+
+    /*
+     * A new column calculated down the rows, in the row order as it is. s.groupBy: start again for each group.
+     * Text numbers count as numbers. Blank cells count as 0 for totals, and stay blank for rank, % and previous / next.
+     */
+    function stepWindow(t, s) {
+        const where = 'Running total / rank'
+        const op = s.op || 'runtotal'
+        if (!WINDOW_OPS[op]) throw err(where + ': unknown calculation ' + op)
+        const ci = op === 'runcount' ? -1 : mustColumn(t, s.column, where)
+        const gi = (s.groupBy || []).filter(c => !isBlank(c)).map(c => mustColumn(t, c, where + ' (restart for each)'))
+        let name = String(s.name || '').trim()
+        if (name) { if (findColumn(t.columns, name) >= 0) throw err(where + ': a column named "' + name + '" already exists') }
+        else name = uniqueName(t.columns, windowName({ op: op, column: ci >= 0 ? t.columns[ci] : '' }))
+        let n = 0
+        if (op === 'movavg') {
+            n = intOf(s.n)
+            if (!(n >= 1)) throw err(where + ': type how many rows the moving average uses (1 or more)')
+        }
+        const rows = t.rows, len = rows.length
+        const gid = new Array(len), num = new Array(len), res = new Array(len)
+        let groups = 1
+        if (gi.length) {
+            const index = new Map()
+            groups = 0
+            for (let k = 0; k < len; k++) {
+                const key = rowKey(rows[k], gi, false)
+                let g = index.get(key)
+                if (g === undefined) { g = groups++; index.set(key, g) }
+                gid[k] = g
+            }
+        } else for (let k = 0; k < len; k++) gid[k] = 0
+        for (let k = 0; k < len; k++) { num[k] = ci >= 0 ? cellNum(rows[k][ci]) : null; res[k] = null }
+        const perGroup = v => { const a = new Array(groups); for (let g = 0; g < groups; g++) a[g] = v; return a }
+        switch (op) {
+            case 'runtotal': {
+                const acc = perGroup(0)
+                for (let k = 0; k < len; k++) { acc[gid[k]] += num[k] || 0; res[k] = cleanNum(acc[gid[k]]) }
+                break
+            }
+            case 'runcount': {
+                const acc = perGroup(0)
+                for (let k = 0; k < len; k++) res[k] = ++acc[gid[k]]
+                break
+            }
+            case 'pcttotal': case 'pctgroup': case 'cumpct': {
+                const tot = perGroup(0), acc = perGroup(0)
+                let all = 0
+                for (let k = 0; k < len; k++) { tot[gid[k]] += num[k] || 0; all += num[k] || 0 }
+                for (let k = 0; k < len; k++) {
+                    const g = gid[k], d = op === 'pcttotal' ? all : tot[g]
+                    if (op === 'cumpct') { acc[g] += num[k] || 0; res[k] = d ? cleanNum(acc[g] / d) : null }
+                    else res[k] = num[k] === null || !d ? null : cleanNum(num[k] / d)
+                }
+                break
+            }
+            case 'rankdesc': case 'rankasc': {
+                const lists = perGroup(null).map(() => [])
+                for (let k = 0; k < len; k++) if (num[k] !== null) lists[gid[k]].push(k)
+                const dir = op === 'rankdesc' ? -1 : 1
+                lists.forEach(list => {
+                    list.sort((a, b) => ((num[a] - num[b]) * dir) || (a - b))
+                    let rank = 0
+                    list.forEach((k, pos) => { if (pos === 0 || num[k] !== num[list[pos - 1]]) rank = pos + 1; res[k] = rank }) // ties share a rank: 1, 1, 3
+                })
+                break
+            }
+            case 'diff': case 'pctchange': case 'prev': case 'next': {
+                const lastAt = perGroup(-1), back = op === 'next'
+                for (let j = 0; j < len; j++) {
+                    const k = back ? len - 1 - j : j
+                    const p = lastAt[gid[k]]
+                    lastAt[gid[k]] = k
+                    if (p < 0) continue
+                    if (op === 'prev' || op === 'next') res[k] = rows[p][ci]
+                    else if (num[k] === null || num[p] === null) res[k] = null
+                    else if (op === 'diff') res[k] = cleanNum(num[k] - num[p])
+                    else res[k] = num[p] === 0 ? null : cleanNum((num[k] - num[p]) / Math.abs(num[p]))
+                }
+                break
+            }
+            case 'movavg': {
+                const mem = perGroup(null).map(() => ({ q: [], sum: 0, cnt: 0 }))
+                for (let k = 0; k < len; k++) {
+                    const m = mem[gid[k]], v = num[k]
+                    m.q.push(v)
+                    if (v !== null) { m.sum += v; m.cnt++ }
+                    if (m.q.length > n) { const old = m.q.shift(); if (old !== null) { m.sum -= old; m.cnt-- } }
+                    if (!m.cnt) m.sum = 0
+                    res[k] = m.cnt ? cleanNum(m.sum / m.cnt) : null
+                }
+                break
+            }
+        }
+        const cf = ci >= 0 ? (t.formats[ci] || null) : null
+        let fmt = cf
+        if (op === 'pcttotal' || op === 'pctgroup' || op === 'cumpct' || op === 'pctchange') fmt = '0.0%'
+        else if (op === 'runcount' || op === 'rankdesc' || op === 'rankasc') fmt = null
+        else if (op !== 'prev' && op !== 'next' && looksDateFormat(cf)) fmt = null
+        const out = cloneTable(t)
+        out.columns.push(name)
+        out.formats.push(fmt)
+        out.rows.forEach((r, k) => r.push(res[k] === undefined ? null : res[k]))
+        return out
+    }
+
+    // --- Check rules ---
+
+    const VALIDATE_KINDS = {
+        notblank: 'Must not be blank', unique: 'Must not repeat', number: 'Must be a number', range: 'Must be between',
+        oneof: 'Must be one of a list', product: 'A × B must equal a column', sum: 'Columns must add up to a column'
+    }
+
+    function validateRuleText(r) {
+        const cols = (r.columns || []).map(squash), c = isBlank(r.column) ? '?' : squash(r.column)
+        const has = v => !isBlank(v) && String(v).trim() !== ''
+        switch (r.kind) {
+            case 'notblank': return listShort(cols) + ' not blank'
+            case 'unique': return (cols.join(' + ') || '(no columns)') + ' not repeated'
+            case 'number': return listShort(cols) + ' is a number'
+            case 'range': return c + (has(r.min) && has(r.max) ? ' between ' + r.min + ' and ' + r.max : has(r.min) ? ' at least ' + r.min : has(r.max) ? ' at most ' + r.max : ' in a range')
+            case 'oneof': return c + ' one of ' + (r.values || []).length + ' value(s)'
+            case 'product': return squash(r.result || '?') + ' = ' + squash(r.a || '?') + ' × ' + squash(r.b || '?')
+            case 'sum': return squash(r.result || '?') + ' = sum of ' + listShort(cols)
+        }
+        return String(r.kind || '?')
+    }
+
+    /*
+     * Adds a column that says what is wrong in each row (blank = the row is fine; several problems are joined with "; ").
+     *   { type: 'validate', name: 'Issues', only: 'all' | 'bad' | 'good', rules: [...] }   rules that are not filled in yet are skipped.
+     * Row numbers in the messages ("also in row 12") are the row numbers before this step.
+     */
+    function stepValidate(t, s) {
+        const W = 'Check rules'
+        const name = String(s.name || '').trim() || 'Issues'
+        if (findColumn(t.columns, name) >= 0) throw err(W + ': a column named "' + name + '" already exists')
+        const rows = t.rows, len = rows.length
+        const issues = new Array(len)
+        const say = (k, msg) => { const a = issues[k]; if (!a) issues[k] = [msg]; else if (a.indexOf(msg) < 0) a.push(msg) }
+        const label = i => squash(t.columns[i])
+        const short = v => { const x = squash(textOf(v, null)); return x.length > 30 ? x.slice(0, 28) + '…' : x }
+        const has = v => !isBlank(v) && String(v).trim() !== ''
+        let used = 0
+        ;(s.rules || []).forEach((r, n) => {
+            if (!r) return
+            const where = W + ' (rule ' + (n + 1) + ')'
+            const cols = (r.columns || []).filter(has)
+            switch (r.kind) {
+                case 'notblank': {
+                    if (!cols.length) return
+                    const idx = cols.map(c => mustColumn(t, c, where))
+                    for (let k = 0; k < len; k++) idx.forEach(i => { if (blankish(rows[k][i])) say(k, label(i) + ' is blank') })
+                    break
+                }
+                case 'unique': {
+                    if (!cols.length) return
+                    const idx = cols.map(c => mustColumn(t, c, where))
+                    const seen = new Map()
+                    for (let k = 0; k < len; k++) {
+                        const row = rows[k]
+                        if (idx.every(i => blankish(row[i]))) continue // blank is not a repeat: use "must not be blank" for that
+                        let key = ''
+                        for (let j = 0; j < idx.length; j++) key += (j ? '\u0001' : '') + squash(normKey(row[idx[j]], true))
+                        const list = seen.get(key)
+                        if (list) list.push(k); else seen.set(key, [k])
+                    }
+                    const what = idx.map(label).join(' + ')
+                    seen.forEach(list => {
+                        if (list.length < 2) return
+                        const more = list.length > 2 ? ' and ' + (list.length - 2) + ' more' : ''
+                        list.forEach((k, j) => say(k, what + ' ' + idx.map(i => (blankish(rows[k][i]) ? '(blank)' : short(rows[k][i]))).join(' / ') +
+                            ' is repeated (also in row ' + ((j === 0 ? list[1] : list[0]) + 1) + more + ')'))
+                    })
+                    break
+                }
+                case 'number': {
+                    if (!cols.length) return
+                    const idx = cols.map(c => mustColumn(t, c, where))
+                    for (let k = 0; k < len; k++) idx.forEach(i => {
+                        const v = rows[k][i]
+                        if (blankish(v) || typeof v === 'number') return
+                        if (isErrorValue(v)) say(k, label(i) + ' has an error (' + v + ')')
+                        else if (cellNum(v) === null) say(k, label(i) + ' is not a number ("' + short(v) + '")')
+                    })
+                    break
+                }
+                case 'range': {
+                    if (!has(r.column) || (!has(r.min) && !has(r.max))) return
+                    const i = mustColumn(t, r.column, where), fmt = t.formats[i], isDate = looksDateFormat(fmt)
+                    const bound = (x, word) => {
+                        if (!has(x)) return null
+                        let b = cellNum(x)
+                        if (b === null && isDate) b = parseDate(String(x), 'dmy')
+                        if (b === null) throw err(where + ': the ' + word + ' must be a number' + (isDate ? ' or a date' : ''))
+                        return b
+                    }
+                    const min = bound(r.min, 'minimum'), max = bound(r.max, 'maximum')
+                    const show = x => (isDate ? showText(x, fmt) : numPlain(x))
+                    for (let k = 0; k < len; k++) {
+                        const x = cellNum(rows[k][i])
+                        if (x === null) continue // blank or text: the other rules say so
+                        if (min !== null && x < min - 1e-9) say(k, label(i) + ' is ' + show(x) + ' but must be ' + show(min) + ' or more')
+                        else if (max !== null && x > max + 1e-9) say(k, label(i) + ' is ' + show(x) + ' but must be ' + show(max) + ' or less')
+                    }
+                    break
+                }
+                case 'oneof': {
+                    const vals = (Array.isArray(r.values) ? r.values : []).filter(has)
+                    if (!has(r.column) || !vals.length) return
+                    const i = mustColumn(t, r.column, where)
+                    const key = v => { const x = toNum(v); return x !== null ? 'n:' + x : 's:' + String(v).toLowerCase().replace(/\s+/g, '') } // case and spaces ignored
+                    const ok = new Set(vals.map(key))
+                    const listed = vals.slice(0, 6).map(v => squash(String(v))).join(', ') + (vals.length > 6 ? ', …' : '')
+                    for (let k = 0; k < len; k++) {
+                        const v = rows[k][i]
+                        if (blankish(v) || ok.has(key(v))) continue
+                        say(k, label(i) + ' is "' + short(v) + '", not one of: ' + listed)
+                    }
+                    break
+                }
+                case 'product': {
+                    if (!has(r.a) || !has(r.b) || !has(r.result)) return
+                    const ai = mustColumn(t, r.a, where), bi = mustColumn(t, r.b, where), ri = mustColumn(t, r.result, where)
+                    const tol = tolOf(r.tolerance, 0.01, where)
+                    for (let k = 0; k < len; k++) {
+                        const a = cellNum(rows[k][ai]), b = cellNum(rows[k][bi]), c = cellNum(rows[k][ri])
+                        if (a === null || b === null || c === null) continue // a blank (or text) in any of the three: skipped
+                        const p = cleanNum(a * b)
+                        if (Math.abs(c - p) > tol + 1e-9) say(k, label(ri) + ' is ' + numWords(c) + ' but ' + label(ai) + ' × ' + label(bi) + ' = ' + numWords(p) +
+                            ' (difference ' + numWords(cleanNum(c - p)) + ')')
+                    }
+                    break
+                }
+                case 'sum': {
+                    if (!cols.length || !has(r.result)) return
+                    const idx = cols.map(c => mustColumn(t, c, where)), ri = mustColumn(t, r.result, where)
+                    const tol = tolOf(r.tolerance, 0.01, where)
+                    const what = idx.length > 4 ? 'the ' + idx.length + ' columns add up to ' : idx.map(label).join(' + ') + ' = '
+                    for (let k = 0; k < len; k++) {
+                        const c = cellNum(rows[k][ri])
+                        if (c === null) continue
+                        let sum = 0
+                        for (let j = 0; j < idx.length; j++) sum += cellNum(rows[k][idx[j]]) || 0
+                        sum = cleanNum(sum)
+                        if (Math.abs(c - sum) > tol + 1e-9) say(k, label(ri) + ' is ' + numWords(c) + ' but ' + what + numWords(sum) +
+                            ' (difference ' + numWords(cleanNum(c - sum)) + ')')
+                    }
+                    break
+                }
+                default: throw err(where + ': unknown kind of rule "' + r.kind + '"')
+            }
+            used++
+        })
+        if (!used) throw err(W + ': pick a column in the first rule')
+        const only = s.only === 'bad' || s.only === 'good' ? s.only : 'all'
+        const out = { columns: t.columns.concat([name]), rows: [], formats: t.formats.concat([null]) }
+        const samples = []
+        let bad = 0
+        for (let k = 0; k < len; k++) {
+            const text = issues[k] ? issues[k].join('; ') : null
+            if (text) { bad++; if (samples.length < 5) samples.push({ row: k + 1, text: text }) }
+            if (only === 'all' || (only === 'bad') === !!text) out.rows.push(rows[k].concat([text]))
+        }
+        STEP_INFO.set(out, { bad: bad, total: len, samples: samples })
+        return out
+    }
+
+    // --- Clean column names ---
+
+    // everything that is not a letter, a digit, a space or one of _ - ( ) % /
+    const NAME_SYMBOLS = /[!"#$&'*+,.:;<=>?@\[\\\]^`{|}~¡-©«-±´¶-¸»-¿×÷‐-‧‰-⁞₠-⃏℀-⅏←-⯿、-〃〈-】〔-〟！-／：-＠［-｀｛-･]/g
+
+    // { type: 'cleannames', spaces, lineBreaks, symbols, case } -> the new names, still unique
+    function cleanColumnNames(columns, s) {
+        s = s || {}
+        const out = []
+        columns.forEach((c, i) => {
+            let x = String(c === null || c === undefined ? '' : c)
+            if (s.lineBreaks !== false) x = x.replace(/[ \t]*[\r\n]+[ \t]*/g, ' ')
+            if (s.symbols) x = x.replace(NAME_SYMBOLS, '')
+            if (s.spaces !== false) x = x.replace(/[​﻿]/g, '').replace(/[ \t ]+/g, ' ').replace(/^\s+|\s+$/g, '')
+            if (s.case === 'upper' || s.case === 'lower' || s.case === 'proper') x = textOp(x, s.case)
+            if (x.trim() === '') x = 'Column' + (i + 1)
+            out.push(uniqueName(out, x))
+        })
+        return out
+    }
+
+    function stepCleanNames(t, s) {
+        const out = cloneTable(t)
+        out.columns = cleanColumnNames(t.columns, s)
+        return out
+    }
+
 
     // ---------- column profile (shown above the preview) ----------
 
     function profileColumn(t, i) {
         let blanks = 0, errors = 0, nums = 0, min = null, max = null, nmin = null, nmax = null
-        const seen = new Set()
-        t.rows.forEach(r => {
-            const v = r[i]
-            if (isBlank(v) || (typeof v === 'string' && v.trim() === '')) { blanks++; return }
-            if (isErrorValue(v)) { errors++; return }
-            seen.add(typeof v === 'string' ? 's:' + v : 'v:' + String(v))
+        // numbers and other values are counted apart (the number 1 and the text "1" are two values)
+        const seenNum = new Set(), seenOther = new Set()
+        const rows = t.rows
+        for (let k = 0; k < rows.length; k++) {
+            const v = rows[k][i]
+            if (v === null || v === undefined || v === '') { blanks++; continue }
             if (typeof v === 'number') {
+                seenNum.add(v)
                 nums++
                 if (nmin === null || v < nmin) nmin = v
                 if (nmax === null || v > nmax) nmax = v
-            } else {
-                if (min === null || compare(v, min) < 0) min = v
-                if (max === null || compare(v, max) > 0) max = v
+                continue
             }
+            if (typeof v === 'string') {
+                if (v.charCodeAt(0) <= 32 && v.trim() === '') { blanks++; continue }
+                if (v.charCodeAt(0) === 35 && isErrorValue(v)) { errors++; continue }
+            }
+            seenOther.add(v)
+        }
+        // smallest / largest text: each different value is compared once, in the order it was first seen
+        seenOther.forEach(v => {
+            if (min === null || compare(v, min) < 0) min = v
+            if (max === null || compare(v, max) > 0) max = v
         })
+        const seen = { size: seenNum.size + seenOther.size }
         const filled = t.rows.length - blanks - errors
         const numeric = filled > 0 && nums === filled
         return {
@@ -1842,7 +2655,15 @@
         const line = String(text).split(/\r?\n/).filter(l => l.trim() !== '').slice(0, 5)
         let best = ',', bestScore = 0
         ;[',', ';', '\t', '|'].forEach(d => {
-            const counts = line.map(l => l.split(d).length - 1)
+            // delimiters inside "quotes" do not count
+            const counts = line.map(l => {
+                let n = 0, q = false
+                for (let i = 0; i < l.length; i++) {
+                    if (l[i] === '"') q = !q
+                    else if (!q && l[i] === d) n++
+                }
+                return n
+            })
             if (!counts.length || !counts[0]) return
             const same = counts.every(c => c === counts[0])
             const score = counts[0] * (same ? 2 : 1)
@@ -1856,7 +2677,9 @@
         const d = delimiter && delimiter !== 'auto' ? (delimiter === 'TAB' ? '\t' : delimiter) : detectDelimiter(text)
         const rows = []
         let row = [], cell = '', q = false, quoted = false, i = 0
-        const pushCell = () => { row.push(quoted ? cell : autoType(cell)); cell = ''; quoted = false }
+        // a number with spaces around it (" 12") is still a number; quoted cells stay text
+        const unquoted = c => { const n = autoType(c.trim()); return typeof n === 'number' ? n : autoType(c) }
+        const pushCell = () => { row.push(quoted ? cell : unquoted(cell)); cell = ''; quoted = false }
         while (i < text.length) {
             const ch = text[i]
             if (q) {
@@ -1900,22 +2723,67 @@
             if (side === 'right') { fixKey(step, 'rightKeys'); fixKey(step, 'columns') } else fixKey(step, 'leftKeys')
             return n
         }
+        if (step.type === 'compare') { // keys like Merge; the columns to compare are names of this table
+            if (side === 'right') fixKey(step, 'rightKeys'); else { fixKey(step, 'leftKeys'); fixKey(step, 'columns') }
+            return n
+        }
         if (step.type === 'rename') { fixKey(step, 'from'); return n }
-        REF_KEYS.forEach(k => fixKey(step, k))
+        REF_KEYS.forEach(k => { if (!(k === 'values' && step.type === 'filter')) fixKey(step, k) }) // a filter's values are cell values, not columns
+        ;(step.more || []).forEach(m => { if (m && step.type === 'sort') fixKey(m, 'column') })
         ;(step.aggs || []).forEach(a => { if (a) fixKey(a, 'column') })
         ;(step.rules || []).forEach(r => {
             if (!r) return
             fixKey(r, 'column')
+            if (step.type === 'validate') ['columns', 'a', 'b', 'result'].forEach(k => fixKey(r, k))
             if (r.valueCol) fixKey(r, 'value')
             if (r.outputCol) fixKey(r, 'output')
         })
         if (step.type === 'conditional' && step.elseCol) fixKey(step, 'elseValue')
         if (typeof step.formula === 'string') {
-            const esc = String(from).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-            const nv = step.formula.replace(new RegExp('\\[(@?)\\s*' + esc + '\\s*\\]', 'gi'), (m, at) => '[' + at + to + ']')
+            const nv = replaceFormulaRefs(step.formula, from, to)
             if (nv !== step.formula) { step.formula = nv; n++ }
         }
         return n
+    }
+
+    // [from] -> [to] in a formula, read the same way as translateFormula: text in quotes and Name[...] are left alone.
+    function replaceFormulaRefs(f, from, to) {
+        const want = String(from).trim().toLowerCase().replace(/\s+/g, ' ')
+        let out = '', i = 0
+        f = String(f)
+        while (i < f.length) {
+            const ch = f[i]
+            if (ch === '"' || ch === "'") {
+                let j = i + 1
+                while (j < f.length) {
+                    if (f[j] === ch) { if (f[j + 1] === ch) { j += 2; continue } break }
+                    j++
+                }
+                out += f.slice(i, j + 1)
+                i = j + 1
+                continue
+            }
+            if (ch === '[') {
+                const prev = out.length ? out[out.length - 1] : ''
+                let j = -1
+                if (/[A-Za-z0-9_.\]]/.test(prev)) { try { j = skipBrackets(f, i) } catch (e) { j = -1 } } // structured reference: keep
+                else {
+                    j = f.indexOf(']', i + 1)
+                    if (j >= 0) {
+                        let name = f.slice(i + 1, j).trim(), at = ''
+                        if (name[0] === '@') { at = '@'; name = name.slice(1).trim() }
+                        if (name.toLowerCase().replace(/\s+/g, ' ') === want) { out += '[' + at + to + ']'; i = j + 1; continue }
+                    }
+                }
+                if (j < 0) { out += f.slice(i); break } // broken brackets: leave the rest as typed
+                out += f.slice(i, j + 1)
+                i = j + 1
+                continue
+            }
+            out += ch
+            i++
+        }
+        return out
     }
 
     /*
@@ -1941,14 +2809,19 @@
             res.reason = 'The new column name "' + m[1] + '" is already used. Two columns cannot have the same name.'
             const key = step && step.type === 'rename' ? 'to' : 'name'
             res.fixes.push({ label: 'Call it "' + m[1] + ' 2"', kind: 'rename', key: key, value: m[1] + ' 2' })
-        } else if (/pick a column|tick at least one|pick the second table|pick at least one|pick matching key|pick a type|type the new name|give the new column a name/i.test(msg)) {
-            res.reason = 'This step is not finished yet: ' + msg.replace(/^[^:]*:\s*/, '') + '.'
+        } else if (/^Pick a (sheet|table|named range|query|file)$/.test(msg)) {
+            res.reason = 'The source is not chosen yet: ' + msg.charAt(0).toLowerCase() + msg.slice(1) + '.'
+            res.fixes.push({ label: 'Choose the source', kind: 'source' })
+        } else if (/(^|: )(pick a column|tick at least|pick the second table|pick at least one|pick matching key|pick a type|pick the columns|type the new name|give the new column a name)/.test(msg) || /^Formula is empty$/.test(msg)) {
+            // (only at the start of the message: "Pivot: too many new columns. Pick a column with fewer…" is not this)
+            res.reason = 'This step is not finished yet: ' + (/^Formula is empty$/.test(msg) ? 'type a formula' : msg.replace(/^[^:]*:\s*/, '')) + '.'
             res.fixes.push({ label: 'Open the step settings', kind: 'form' })
         } else if (/formula/i.test(msg)) {
             res.reason = 'The formula has a mistake: ' + msg + '. Check the brackets and quotes, and use [Column Name] for columns.'
             res.fixes.push({ label: 'Edit the formula', kind: 'form' })
         } else if (/query .*(loop|itself|circular)/i.test(msg)) {
             res.reason = 'Queries use each other in a circle, so none of them can finish. ' + msg
+            res.fixes.push({ label: 'Choose another source', kind: 'source' })
         }
         if (step) res.fixes.push({ label: 'Turn this step off', kind: 'disable' })
         return res
@@ -1959,6 +2832,10 @@
         switch (s.type) {
             case 'append': return stepAppend(t, s, ctx)
             case 'merge': return stepMerge(t, s, ctx)
+            case 'compare': return stepCompare(t, s, ctx)
+            case 'window': return stepWindow(t, s)
+            case 'validate': return stepValidate(t, s)
+            case 'cleannames': return stepCleanNames(t, s)
             case 'custom': return stepCustom(t, s, ctx)
             case 'rowcalc': return stepCustom(t, asCustom(s), ctx)
             case 'select': return stepSelect(t, s)
@@ -2032,9 +2909,10 @@
         tableFrom2D, leadingBlankRows, toNum, compare, normKey, isoDateToSerial,
         translateFormula, formulaColumns, sourceLabel, sourceShortName,
         STEP_LABELS, JOIN_KINDS, FILTER_OPS, AGGS, ROW_OPS, ROW_OP_LABELS, asCustom, isFormulaStep, stepSummary, newStep, applyStep, runSteps,
-        GROUP_OPS, TEXT_OPS, TYPES, EXTRACT_OPS, MATH_OPS, KEEP_MODES, groupAggName, changeTypeFailures,
+        GROUP_OPS, TEXT_OPS, TYPES, EXTRACT_OPS, MATH_OPS, KEEP_MODES, groupAggName, changeTypeFailures, changeTypeBadCells,
         NUM_CATS, NUM_CAT_HELP, DATE_FORMATS, TIME_FORMATS, FRACTION_FORMATS, NEGATIVES, numFormatCode, formatSample,
         textOf, autoType, parseNumberLoose,
+        FILTER_OPS_ALL, WINDOW_OPS, VALIDATE_KINDS, filterTest, sortCompare, stepInfo, comparePairs, windowName, cleanColumnNames, distinctValues, listKey,
         colKey, nameSimilarity, closestColumns, matchColumns, appendPlan, suggestJoinKeys, isErrorValue, errorText,
         profileColumn, profileTable, parseCSV, detectDelimiter, replaceColumnRefs, explainError, parseDate, looksDateFormat, serialToISO, roundTo
     }

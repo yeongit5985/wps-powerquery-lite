@@ -35,9 +35,31 @@ You build a **query**: a list of steps that turns tables on your sheets into a n
 | **Format cells** | Number format of the ticked columns, like the Number tab of WPS Format Cells: General, Number (decimals, 1,000 separator, negative style), Currency (RM, $, …), Accounting, Date, Time, Percentage, Fraction, Scientific, Text, Special (leading zeros) or a Custom code. Shows a sample, and the preview shows the formatted values |
 | **Extract text** | First / last characters, characters from a position, text before / after / between delimiters, length |
 | **Round / number math** | Round, round up, round down (any decimals, also -2 for hundreds), add, subtract, multiply, divide, absolute value |
-| Rename, Filter, Sort, Remove duplicates | Small clean-up steps |
+| **Compare tables** | What changed between two versions of a table (e.g. BQ revision 1 and 2): Added / Removed / Changed / Same, with old, new and difference columns. Keys are guessed; numbers can have a tolerance |
+| **Running total / rank** | Running total, running count, % of total, % of group, cumulative %, rank, change from the row above, previous / next value, moving average. Can start again for each group (e.g. each Section) |
+| **Check rules** | Rules without formulas: must not be blank, must not repeat, must be a number, between, one of a list, **A × B = C** (Qty × Rate = Amount), columns add up to a total. Writes what is wrong in an "Issues" column |
+| **Clean column names** | Line breaks, extra spaces, symbols and letter case of all column names in one step |
+| **Filter rows** | Excel-like **tick list** (is one of / is not one of), equals, greater / less, **between**, contains, begins / ends with (and "does not"), blank / not blank. **And / Or** conditions, "any column", dates typed as you see them |
+| **Sort** | By one or many columns in one step. Numbers before text, blanks last |
+| Rename, Remove duplicates | Small clean-up steps |
+
+### Report: our own pivot
+
+In **Load…** choose **Report**. It is a grouped summary made by Power Query Lite itself and written as normal formatted cells, so it is not held back by the WPS PivotTable:
+
+- Pick fields for **Rows**, **Columns** and **Values**: click a field, drag it into a box, or use "+ Add a field". **Start for me** / **BQ report** build one for you. The window shows the result at once.
+- Values can be text: **Same value** (Unit, Rate), **Join text**, First / Last, besides Sum, Count, Average, Min, Max, Count distinct.
+- **Show as** % of grand total, % of parent group, % of column total, running total, rank, difference from the previous column.
+- Subtotals per level, grand total top / bottom, **Top N** + "Others", any order, zero as `-`, totals as real formulas, Outline / Tabular / Mixed layout, your saved styles.
+- It is rebuilt on every Refresh and never writes over your own cells.
+
+### Health check
+
+The **Health** chip above the preview gives the table a score (0 to 100). Click it to see what is wrong in plain words (numbers stored as text, total rows inside the data, blank rows, values written in different ways, rows where Amount ≠ Qty × Rate …). **Show rows** shows them, each finding has a **one-click fix**, and **Fix all safe** adds every fix that cannot lose data. Fixes are normal steps, so Undo works. Plain rules only: no AI, nothing leaves your computer.
 
 Other features:
+- **Steps in words** (⋯ menu): the query as a numbered list in plain English. **Share query** (⋯ menu): copy a query as text and paste it into another workbook.
+- The steps list shows what each step did ("300 → 288 rows"). The preview marks the cells a step changed and shows the first and the last rows of a long table.
 - Live preview of the data after **every** step (click a step to see it).
 - **Column profile** under each preview header: a filled / blank / error bar, number of blanks and errors, distinct values, min – max (hover for details). Turn it on / off with **Profile**.
 - **Right-click a column header** (or its ▾) for Sort, Filter, Rename, Remove, Change type, Group by, Clean (trim, replace, fill down, split, remove blanks / errors / duplicates) and If / then. **Right-click a cell** to keep or remove rows with that value.
@@ -202,7 +224,7 @@ Notes:
 - The output sheet cannot be the same sheet as a source of that query.
 - CSV files and other workbooks are read again on every Refresh (the other workbook is opened read-only in the background and closed). Databases and web sources are not included.
 - Column names with `]` in them cannot be used in `[Column]` formula references.
-- For many sort levels, add one Sort step per column. The **last** Sort step is the main order.
+- A Report shows at most 200,000 cells and 500 columns.
 - Very large tables (100,000+ rows) work but the preview and refresh will be slower.
 
 ## Files
@@ -210,10 +232,12 @@ Notes:
 ```
 manifest.xml, ribbon.xml, index.html, main.js   WPS add-in entry files
 js/engine.js     the steps (append, merge, pivot, ...). Pure logic, no WPS calls
+js/report.js     the Report (our own pivot). Pure logic
+js/health.js     the health check rules. Pure logic
 js/wpsio.js      reading / writing the workbook, hidden storage, formulas
 js/runner.js     runs, saves and refreshes queries
 js/ribbon.js     ribbon buttons
-ui/editor.*      the query editor window
+ui/editor.*      the query editor window (reportui.js = Report builder, insight.js = Health check / Steps in words / Share)
 ui/panel.*       the Queries side panel
 install/         installers for Windows and Linux
 demo/            demo workbook
@@ -223,12 +247,11 @@ test/            tests (with a fake WPS object model)
 ## Tests
 
 ```bash
-node test/engine.test.js
+npm test
 ```
+runs all logic tests in Node (engine, runner, fixes, new steps, report, health). No install needed.
+
 ```bash
-node test/runner.test.js
+npm run test:ui
 ```
-```bash
-node test/ui.check.js
-```
-(the last one needs Playwright and opens the real editor pages with a fake WPS)
+opens the real editor pages in a browser with a fake WPS (needs Playwright).
