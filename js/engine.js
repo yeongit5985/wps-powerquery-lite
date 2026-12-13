@@ -87,11 +87,17 @@
         const m = a.length, n = b.length
         if (!m) return n
         if (!n) return m
-        let prev = []
+        // with swapped neighbour letters as one edit ("Sectoin" -> "Section")
+        let pp = null, prev = []
         for (let j = 0; j <= n; j++) prev.push(j)
         for (let i = 1; i <= m; i++) {
             const cur = [i]
-            for (let j = 1; j <= n; j++) cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)))
+            for (let j = 1; j <= n; j++) {
+                let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+                if (pp && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, pp[j - 2] + 1)
+                cur.push(v)
+            }
+            pp = prev
             prev = cur
         }
         return prev[n]
@@ -102,13 +108,18 @@
         if (!ka || !kb) return 0
         if (ka === kb) return 1
         if (canonKey(ka) === canonKey(kb)) return 0.95
+        // small typing differences only ("Sectoin" = "Section"); short names must match exactly or by synonym
+        if (Math.min(ka.length, kb.length) < 5) return 0
         const d = editDistance(ka, kb)
-        let sim = 1 - d / Math.max(ka.length, kb.length)
-        if (ka.length >= 3 && kb.length >= 3 && (ka.indexOf(kb) >= 0 || kb.indexOf(ka) >= 0)) sim = Math.max(sim, 0.75)
-        return sim
+        const sim = 1 - d / Math.max(ka.length, kb.length)
+        return sim >= 0.8 ? sim : sim * 0.5
     }
-    function closestColumns(columns, name, n) {
-        return columns.map(c => ({ c: c, s: nameSimilarity(c, name) }))
+    function closestColumns(columns, name, n) { // looser than matching: only used to offer fixes
+        return columns.map(c => {
+            const a = colKey(c), b = colKey(name)
+            const raw = a && b ? 1 - editDistance(a, b) / Math.max(a.length, b.length) : 0
+            return { c: c, s: Math.max(raw, nameSimilarity(c, name)) }
+        })
             .filter(x => x.s >= 0.5).sort((a, b) => b.s - a.s).slice(0, n || 3).map(x => x.c)
     }
     /*
@@ -134,7 +145,7 @@
             baseCols.forEach((b, i) => {
                 if (used[i]) return
                 const sim = nameSimilarity(b, r.from)
-                if (sim >= 0.75) pairs.push({ k: k, i: i, sim: sim })
+                if (sim >= 0.8) pairs.push({ k: k, i: i, sim: sim })
             })
         })
         pairs.sort((a, b) => b.sim - a.sim)
@@ -151,7 +162,7 @@
         let best = null
         leftCols.forEach(l => rightCols.forEach(r => {
             let sim = nameSimilarity(l, r)
-            if (sim < 0.75) return
+            if (sim < 0.8) return
             if (/(^|[^a-z])(id|code|no|key|ref)([^a-z]|$)|id$|code$|no$/i.test(String(l))) sim += 0.5
             if (!best || sim > best.sim) best = { left: l, right: r, sim: sim }
         }))
@@ -1855,7 +1866,7 @@
                 }
                 cell += ch; i++; continue
             }
-            if (ch === '"' && cell === '') { q = true; quoted = true; i++; continue }
+            if (ch === '"' && cell.trim() === '') { cell = ''; q = true; quoted = true; i++; continue }
             if (ch === d) { pushCell(); i++; continue }
             if (ch === '\r' || ch === '\n') {
                 pushCell(); rows.push(row); row = []
@@ -1865,43 +1876,45 @@
             cell += ch; i++
         }
         if (cell !== '' || quoted || row.length) { pushCell(); rows.push(row) }
-        // quoted cells stay text; blank quoted cells are blank
-        return rows.map(r => r.map(v => (v === '' ? null : v)))
+        // quoted cells stay text; blank quoted cells are blank; empty lines are skipped
+        return rows.filter(r => !(r.length === 1 && (r[0] === '' || r[0] === null))).map(r => r.map(v => (v === '' ? null : v)))
     }
 
     // ---------- plain-words error help + one-click fixes ----------
 
-    // Keys of a step that hold NEW names or typed values (not references to columns)
-    const NOT_REFS = { type: 1, name: 1, to: 1, prefix: 1, value: 1, find: 1, replace: 1, output: 1, elseValue: 1, attrName: 1,
-        valueName: 1, sourceColumn: 1, separator: 1, delimiter: 1, delimiter2: 1, format: 1, code: 1, custom: 1, symbol: 1, baseLabel: 1, source: 1, sources: 1 }
-    // Change every reference to column "from" inside a step into "to". Returns how many were changed.
-    function replaceColumnRefs(step, from, to) {
+    // Keys of a step that refer to columns of the step's input table
+    const REF_KEYS = ['column', 'columns', 'groupBy', 'keep', 'values']
+    /*
+     * Change every reference to column "from" inside a step into "to". Returns how many were changed.
+     * Merge: side 'right' changes the second table's key / column list, otherwise this table's keys.
+     */
+    function replaceColumnRefs(step, from, to, side) {
         let n = 0
         const same = v => typeof v === 'string' && v.trim().toLowerCase() === String(from).trim().toLowerCase()
-        function walk(o, parentKey) {
-            if (Array.isArray(o)) {
-                for (let i = 0; i < o.length; i++) {
-                    if (same(o[i])) { o[i] = to; n++ } else if (o[i] && typeof o[i] === 'object') walk(o[i], parentKey)
-                }
-                return
-            }
-            Object.keys(o).forEach(k => {
-                const v = o[k]
-                if (k === 'formula' && typeof v === 'string') {
-                    const esc = String(from).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-                    const nv = v.replace(new RegExp('\\[(@?)\\s*' + esc + '\\s*\\]', 'gi'), (m, at) => '[' + at + to + ']')
-                    if (nv !== v) { o[k] = nv; n++ }
-                    return
-                }
-                if (k === 'output' && o.outputCol && same(v)) { o[k] = to; n++; return }
-                if (k === 'value' && o.valueCol && same(v)) { o[k] = to; n++; return }
-                if (k === 'elseValue' && o.elseCol && same(v)) { o[k] = to; n++; return }
-                if (NOT_REFS[k]) return
-                if (k === 'from' && o.type !== 'rename' && parentKey !== 'maps') return
-                if (same(v)) { o[k] = to; n++ } else if (v && typeof v === 'object') walk(v, k)
-            })
+        const fixKey = (o, k) => {
+            const v = o[k]
+            if (same(v)) { o[k] = to; n++ } else if (Array.isArray(v)) v.forEach((x, i) => { if (same(x)) { v[i] = to; n++ } })
         }
-        walk(step, '')
+        if (!step || typeof step !== 'object') return 0
+        if (step.type === 'merge') {
+            if (side === 'right') { fixKey(step, 'rightKeys'); fixKey(step, 'columns') } else fixKey(step, 'leftKeys')
+            return n
+        }
+        if (step.type === 'rename') { fixKey(step, 'from'); return n }
+        REF_KEYS.forEach(k => fixKey(step, k))
+        ;(step.aggs || []).forEach(a => { if (a) fixKey(a, 'column') })
+        ;(step.rules || []).forEach(r => {
+            if (!r) return
+            fixKey(r, 'column')
+            if (r.valueCol) fixKey(r, 'value')
+            if (r.outputCol) fixKey(r, 'output')
+        })
+        if (step.type === 'conditional' && step.elseCol) fixKey(step, 'elseValue')
+        if (typeof step.formula === 'string') {
+            const esc = String(from).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+            const nv = step.formula.replace(new RegExp('\\[(@?)\\s*' + esc + '\\s*\\]', 'gi'), (m, at) => '[' + at + to + ']')
+            if (nv !== step.formula) { step.formula = nv; n++ }
+        }
         return n
     }
 
@@ -1918,7 +1931,8 @@
             const sug = (e && e.suggest) || []
             res.reason = 'This step uses the column "' + col + '", but the data here has no column with that name. ' +
                 'It was probably renamed, removed by an earlier step, or the source changed.'
-            sug.forEach(c => res.fixes.push({ label: 'Use "' + c + '"', kind: 'column', from: col, to: c }))
+            const side = /second table/.test(msg) ? 'right' : undefined
+            sug.forEach(c => { const f = { label: 'Use "' + c + '"', kind: 'column', from: col, to: c }; if (side) f.side = side; res.fixes.push(f) })
             res.fixes.push({ label: 'Pick another column', kind: 'form' })
         } else if ((m = /^(Sheet|Table|Named range|File|Workbook) "(.*)" (not found|cannot be opened|could not be read)/i.exec(msg))) {
             res.reason = 'The source ' + m[1].toLowerCase() + ' "' + m[2] + '" cannot be found. It was renamed, moved or deleted.'

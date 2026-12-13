@@ -400,6 +400,21 @@ const init = mock + `
     console.log('2.0 CSV source:', JSON.stringify(csv))
     if (JSON.stringify(csv) !== '[["Tower, A",5],["Podium",3]]') errors.push('CSV source wrong')
 
+    // Undo walks back through a Merge (its key guess must not block Undo) and keeps the typed query name
+    await openEditor({ type: 'range', sheet: 'Sales', address: '' })
+    await page.waitForSelector('#steps li')
+    await page.fill('#qName', 'KeepMe')
+    await add('Merge (join)')
+    await page.locator('#form .srcpick select').nth(0).selectOption('table')
+    await page.locator('#form .srcpick select').nth(1).selectOption('tblProducts')
+    await page.waitForTimeout(150)
+    const guessed = await page.evaluate(() => PQEditor.state.query.steps[0].leftKeys.concat(PQEditor.state.query.steps[0].rightKeys).join('='))
+    await page.click('#pvTitle')
+    for (let k = 0; k < 6; k++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(40) }
+    const back = await page.evaluate(() => ({ steps: PQEditor.state.query.steps.length, name: document.getElementById('qName').value }))
+    console.log('2.0 merge key guess:', guessed, '| after undo:', JSON.stringify(back))
+    if (guessed !== 'ProductID=ProductID' || back.steps !== 0 || back.name !== 'KeepMe') errors.push('undo through merge / name wrong')
+
     // 6. panel with the saved query
     const p2 = await browser.newPage({ viewport: { width: 340, height: 600 } })
     p2.on('pageerror', e => errors.push('panel: ' + e.message))

@@ -462,4 +462,22 @@ t('2.0 error help: plain words + one-click column fix', () => {
     assert.ok(E.explainError(new Error('Rename: a column named "A" already exists'), { type: 'rename' }).fixes[0].value === 'A 2')
 })
 
+t('2.0 review fixes: no false matches, refs only, CSV spaces / blank lines', () => {
+    assert.deepStrictEqual(E.matchColumns(['Item', 'Date', 'Qty'], ['Item', 'Rate', 'Qty'], 'smart').map(p => p.to), ['Item', null, 'Qty'])
+    assert.deepStrictEqual(E.matchColumns(['Qty', 'Unit', 'Amount'], ['PODIUM (Qty)', 'Unit Rate', 'Total Amount'], 'smart').map(p => p.to), [null, null, null])
+    assert.deepStrictEqual(E.matchColumns(['Section'], ['Sectoin'], 'smart').map(p => p.to), ['Section'])
+    const nf = { type: 'numformat', columns: ['Date'], category: 'date' }
+    E.replaceColumnRefs(nf, 'Date', 'Order Date')
+    assert.deepStrictEqual(nf, { type: 'numformat', columns: ['Order Date'], category: 'date' })
+    const g = { type: 'groupby', groupBy: [], aggs: [{ name: '', op: 'count', column: 'Count' }] }
+    E.replaceColumnRefs(g, 'Count', 'Qty')
+    assert.deepStrictEqual(g.aggs[0], { name: '', op: 'count', column: 'Qty' })
+    const m = { type: 'merge', leftKeys: ['ID'], rightKeys: ['ID'], columns: ['ID', 'Price'] }
+    E.replaceColumnRefs(m, 'ID', 'Item ID')
+    assert.deepStrictEqual([m.leftKeys, m.rightKeys, m.columns], [['Item ID'], ['ID'], ['ID', 'Price']])
+    E.replaceColumnRefs(m, 'ID', 'Code', 'right')
+    assert.deepStrictEqual([m.rightKeys, m.columns], [['Code'], ['Code', 'Price']])
+    assert.deepStrictEqual(E.parseCSV('a,b\n\n1, "x, y"\n\n'), [['a', 'b'], [1, 'x, y']])
+})
+
 console.log(n + ' engine tests passed')

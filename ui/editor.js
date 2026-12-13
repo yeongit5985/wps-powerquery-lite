@@ -228,7 +228,7 @@
     function fileItems(path) {
         S.fileItems = S.fileItems || {}
         if (!S.fileItems[path]) {
-            try { S.fileItems[path] = IO.listFileItems(path) } catch (e) { S.fileItems[path] = { error: e.message } }
+            try { S.fileItems[path] = IO.listFileItems(path) } catch (e) { return { error: e.message } } // errors are not kept: try again next time
         }
         return S.fileItems[path]
     }
@@ -236,9 +236,17 @@
     function filePart(spec, onChange) {
         const kind = spec.type === 'csv' ? 'csv' : 'book'
         const out = []
-        out.push(textEl(spec.path, v => { spec.path = v.trim().replace(/^"|"$/g, ''); if (kind === 'book') delete spec.item; onChange(false) },
-            { class: 'w-path', placeholder: kind === 'csv' ? 'C:\\data\\items.csv' : 'C:\\data\\BQ.xlsx',
-                title: 'Full path of the file (tip: Shift + right-click the file in Explorer > Copy as path). Or click Browse…' }))
+        const pathBox = h('input', { type: 'text', class: 'w-path', value: spec.path || '', spellcheck: 'false',
+            placeholder: kind === 'csv' ? 'C:\\data\\items.csv' : 'C:\\data\\BQ.xlsx',
+            title: 'Full path of the file (tip: Shift + right-click the file in Explorer > Copy as path), then press Enter. Or click Browse…' })
+        pathBox.addEventListener('change', () => { // on Enter / leaving the box, not on every key
+            const v = pathBox.value.trim().replace(/^"|"$/g, '')
+            if (v === spec.path) return
+            spec.path = v
+            if (kind === 'book') { delete spec.item; if (S.fileItems) delete S.fileItems[v] }
+            onChange(true)
+        })
+        out.push(pathBox)
         out.push(h('button', {
             text: 'Browse…', title: 'Choose the file',
             onclick: () => {
@@ -274,7 +282,7 @@
             }
         }
         out.push(h('div', { class: 'help', text: kind === 'csv' ?
-            'The file is read again on every Refresh. Text in "quotes" stays text; numbers become numbers (codes like 007 stay text).' :
+            'The file is read again on every Refresh. Numbers become numbers; codes like 007 stay text (if this WPS cannot read files directly, WPS opens the CSV itself and may change such codes).' :
             'The workbook is opened read-only in the background, read, and closed again on every Refresh.' }))
         return out
     }
@@ -390,7 +398,7 @@
 
     // One table per added source: its columns and where each one goes. Change a line to fix it by hand.
     function appendMatching(s) {
-        const base = columnsBefore()
+        const base = columnsBefore().slice() // grows like the result: new columns of a table can take rows of the next one
         const box = h('div', { class: 'matching' })
         ;(s.sources || []).forEach((sp, i) => {
             const r = tryResolve(sp)
@@ -409,6 +417,7 @@
             tbl.appendChild(h('tr', null, h('td', { class: 'muted small', text: 'Column in ' + E.sourceShortName(sp) }), h('td'),
                 h('td', { class: 'muted small', text: 'Goes into' }), h('td')))
             const choices = [['', '(add as a new column)'], [SKIP, '(leave it out)']].concat(base.map(c => [c, c]))
+            plan.forEach(p => { if (p.how !== 'skip' && E.findColumn(base, p.to === null ? p.from : p.to) < 0) base.push(p.to === null ? p.from : p.to) })
             plan.forEach(p => {
                 const cur = p.how === 'skip' ? SKIP : (p.to === null ? '' : p.to)
                 tbl.appendChild(h('tr', { class: 'how-' + p.how }, h('td', { text: p.from, title: p.from }), h('td', { text: '→' }),
@@ -428,9 +437,13 @@
         const r = tryResolve(s.source)
         const rightCols = r.table ? r.table.columns : []
         // first time: guess the key columns (names may differ: "Item No" = "item_no")
-        if (rightCols.length && leftCols.length && !(s.leftKeys || []).some(Boolean) && !(s.rightKeys || []).some(Boolean)) {
-            const g = E.suggestJoinKeys(leftCols, rightCols)
-            if (g) { s.leftKeys = [g.left]; s.rightKeys = [g.right]; S.autoKeys = s; setTimeout(() => changed(true), 0) }
+        // (only right after the step was added or the second table changed, so Undo is not undone again)
+        if (S.guessKeys === s && rightCols.length && leftCols.length) {
+            S.guessKeys = null
+            if (!(s.leftKeys || []).some(Boolean) && !(s.rightKeys || []).some(Boolean)) {
+                const g = E.suggestJoinKeys(leftCols, rightCols)
+                if (g) { s.leftKeys = [g.left]; s.rightKeys = [g.right]; S.autoKeys = s; setTimeout(() => changed(true), 0) }
+            }
         }
         const keys = h('table', { class: 'keys' })
         keys.appendChild(h('tr', null, h('td', { class: 'muted small', text: 'This table' }), h('td'), h('td', { class: 'muted small', text: 'Second table' })))
@@ -467,6 +480,7 @@
                 if (full) { // another table: its key columns are picked again (and guessed again when we guessed them)
                     s.rightKeys = (s.rightKeys || []).map(() => '')
                     if (S.autoKeys === s) s.leftKeys = (s.leftKeys || []).map(() => '')
+                    S.guessKeys = s
                 }
                 changed(full)
             })),
@@ -1063,6 +1077,7 @@
         if (type === 'combine') step.name = E.uniqueName(cols, 'Merged')
         if (type === 'append' && !step.sources.length) step.sources.push({ type: 'range', sheet: '', address: '' })
         if (type === 'conditional') step.name = E.uniqueName(cols, step.name || 'Result')
+        if (type === 'merge') S.guessKeys = step
         const at = S.sel // insert after the selected item
         S.query.steps.splice(at, 0, step)
         S.sel = at + 1
@@ -1122,6 +1137,7 @@
         show()
         document.getElementById('btnAdd').onclick = ev => {
             ev.stopPropagation()
+            closeColMenu()
             m.classList.toggle('hidden')
             if (!m.classList.contains('hidden')) { search.value = ''; show(); renderTemplates(tpl); try { search.focus() } catch (e) { /* ignore */ } }
         }
@@ -1189,7 +1205,7 @@
 
     // ---------- undo / redo (Ctrl+Z / Ctrl+Y) ----------
 
-    function snapshot() { return JSON.stringify({ name: S.query.name, source: S.query.source, steps: S.query.steps }) }
+    function snapshot() { return JSON.stringify({ source: S.query.source, steps: S.query.steps }) } // not the name: it is saved separately
     function recordHistory() {
         const j = snapshot()
         if (S.hist[S.hpos] && S.hist[S.hpos].q === j) { S.hist[S.hpos].sel = S.sel; return }
@@ -1214,11 +1230,9 @@
         const sel = d < 0 ? S.hist[S.hpos].sel : S.hist[k].sel
         S.hpos = k
         const q = JSON.parse(S.hist[k].q)
-        S.query.name = q.name
         S.query.source = q.source
         S.query.steps = q.steps
         S.sel = Math.min(sel || 0, S.query.steps.length)
-        try { document.getElementById('qName').value = S.query.name } catch (e) { /* ignore */ }
         S.dirty = true
         recompute()
         renderForm()
@@ -1245,8 +1259,10 @@
             if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return
             const k = String(ev.key).toLowerCase()
             const tg = ev.target && ev.target.tagName
-            // inside a text box the box's own undo works first
-            if ((tg === 'INPUT' && ev.target.type === 'text') || tg === 'TEXTAREA') return
+            // inside a box the box's own undo works first; not while the Load window is open
+            if ((tg === 'INPUT' && ev.target.type !== 'checkbox' && ev.target.type !== 'radio') || tg === 'TEXTAREA' || tg === 'SELECT') return
+            const dlg = document.getElementById('loadDlg')
+            if (dlg && !dlg.classList.contains('hidden')) return
             if (k === 'z' && !ev.shiftKey) { ev.preventDefault(); undo() }
             else if (k === 'y' || (k === 'z' && ev.shiftKey)) { ev.preventDefault(); redo() }
         })
@@ -1273,7 +1289,7 @@
         const step = stepIndex >= 0 ? S.query.steps[stepIndex] : null
         S.sel = stepIndex + 1
         if (f.kind === 'column' && step) {
-            const n = E.replaceColumnRefs(step, f.from, f.to)
+            const n = E.replaceColumnRefs(step, f.from, f.to, f.side)
             status('Changed ' + n + ' place(s) from "' + f.from + '" to "' + f.to + '". Ctrl+Z to undo.', 'ok')
         } else if (f.kind === 'rename' && step) step[f.key] = f.value
         else if (f.kind === 'disable' && step) step.disabled = true
@@ -1293,6 +1309,7 @@
     function closeColMenu() { const m = document.getElementById('colMenu'); if (m) m.remove() }
     function colMenu(col, x, y, cellValue) {
         closeColMenu()
+        document.getElementById('addMenu').classList.add('hidden')
         const go = (type, props) => { closeColMenu(); addStep(type, props) }
         const prev = S.sel > 0 ? S.query.steps[S.sel - 1] : null
         const items = [
@@ -1798,6 +1815,7 @@
     }
 
     function doLoad() {
+        IO.setFileCache(true) // empties the file cache: Load reads the files fresh
         status('Loading…', 'busy')
         setTimeout(() => {
             try {

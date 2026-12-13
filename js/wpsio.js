@@ -272,7 +272,9 @@
             const fd = a.FileDialog(3) // msoFileDialogFilePicker
             try { fd.Filters.Clear(); filters.forEach(f => fd.Filters.Add(f[0], f[1])) } catch (e) { /* filters are optional */ }
             try { fd.AllowMultiSelect = false; fd.Title = 'Choose a data file' } catch (e) { /* ignore */ }
-            if (fd.Show() !== -1) return null
+            const r = fd.Show() // -1 (or true) = OK, 0 = Cancel
+            if (!r) return null
+            if (count(fd.SelectedItems) < 1) return null
             return String(fd.SelectedItems.Item(1))
         } catch (e) { /* no FileDialog: try GetOpenFilename */ }
         try {
