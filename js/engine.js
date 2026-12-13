@@ -347,12 +347,21 @@
             case 'table': return spec.name || '?'
             case 'name': return spec.name || '?'
             case 'query': return 'Query: ' + (spec.name || '?')
+            case 'csv': return 'CSV: ' + (fileBase(spec.path) || '?')
+            case 'file': {
+                const it = spec.item || {}
+                const inner = it.type === 'table' || it.type === 'name' ? it.name : (it.sheet ? it.sheet + (it.address ? '!' + it.address : '') : '')
+                return 'File: ' + (fileBase(spec.path) || '?') + (inner ? ' > ' + inner : '')
+            }
         }
         return '?'
     }
 
+    function fileBase(path) { return String(path || '').replace(/^.*[\\\/]/, '') }
+
     function sourceShortName(spec) {
         if (!spec) return 'Table'
+        if (spec.type === 'csv' || spec.type === 'file') return fileBase(spec.path).replace(/\.[^.]*$/, '') || 'File'
         if (spec.type === 'range') return spec.sheet || 'Table'
         return spec.name || 'Table'
     }

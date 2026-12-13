@@ -43,6 +43,14 @@
     function Book(app, name) {
         this.app = app
         this.Name = name
+        this.FullName = name
+        this.Close = function () {
+            const i = app.books.indexOf(this)
+            if (i >= 0) app.books.splice(i, 1)
+            if (app.ActiveWorkbook === this) app.ActiveWorkbook = app.books[0] || null
+            app.closed = (app.closed || 0) + 1
+        }
+        this.Activate = function () { app.ActiveWorkbook = this }
         this.sheets = []
         const self = this
         this.Worksheets = {
@@ -329,7 +337,28 @@
         }
         app.Workbooks = {
             get Count() { return app.books.length },
-            Item(i) { const b = typeof i === 'number' ? app.books[i - 1] : app.books.find(x => x.Name === i); if (!b) throw new Error('no book'); return b }
+            Item(i) { const b = typeof i === 'number' ? app.books[i - 1] : app.books.find(x => x.Name === i); if (!b) throw new Error('no book'); return b },
+            // files on the fake disk: app.files[path] = { sheets: { name: 2D array } } or { text: 'csv text' }
+            Open(path, updateLinks, readOnly) {
+                const f = app.files[path]
+                if (!f) throw new Error('file not found')
+                const prev = app.ActiveWorkbook
+                const b = app.addBook(String(path).replace(/^.*[\\\/]/, ''))
+                b.FullName = path
+                b.ReadOnly = !!readOnly
+                if (f.text !== undefined) b.addSheet(b.Name.replace(/\.[^.]*$/, ''), require2D(f.text))
+                else Object.keys(f.sheets).forEach(n => b.addSheet(n, f.sheets[n]))
+                app.opened = (app.opened || 0) + 1
+                void prev
+                return b
+            }
+        }
+        // a CSV opened as a workbook: very simple split, no quotes
+        function require2D(text) { return String(text).split(/\r?\n/).filter(l => l !== '').map(l => l.split(',').map(v => (v !== '' && !isNaN(+v) ? +v : v))) }
+        app.files = {}
+        app.FileDialog = function (kind) {
+            return { Filters: { Clear() {}, Add() {} }, AllowMultiSelect: false, Title: '',
+                Show() { return app.nextPick ? -1 : 0 }, SelectedItems: { Item() { const p = app.nextPick; app.nextPick = null; return p }, get Count() { return 1 } } }
         }
         return app
     }

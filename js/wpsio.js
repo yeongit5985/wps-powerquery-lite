@@ -50,7 +50,16 @@
     // Read a range as a 2D array of raw values (dates come back as serial numbers).
     function readValues(rng) {
         const rows = rng.Rows.Count, cols = rng.Columns.Count
-        return to2D(rng.Value2, rows, cols)
+        const data = to2D(rng.Value2, rows, cols)
+        // cell errors can come back as COM error codes: show them as #N/A, #DIV/0! ...
+        for (let r = 0; r < data.length; r++) {
+            const row = data[r]
+            for (let c = 0; c < row.length; c++) if (typeof row[c] === 'number' && row[c] < -2146826000 && row[c] > -2146827000) {
+                const t = E.errorText(row[c])
+                if (t) row[c] = t
+            }
+        }
+        return data
     }
 
     function workbook(name) {
@@ -227,8 +236,118 @@
         throw new Error('Unknown source type: ' + spec.type)
     }
 
-    // Read a sheet range / table / named range into a table (first row = headers).
+    // ---------- files: CSV and other workbooks ----------
+
+    function fsApi() {
+        const g = typeof window !== 'undefined' ? window : globalThis
+        return (g.wps && g.wps.FileSystem) || null
+    }
+    function baseName(path) { return String(path || '').replace(/^.*[\\\/]/, '') }
+    function isCsvPath(path) { return /\.(csv|txt|tsv)$/i.test(String(path || '')) }
+
+    // Text of a file, or null when this WPS cannot read files directly.
+    function readTextFile(path) {
+        const fs = fsApi()
+        if (!fs) return null
+        const names = ['ReadFile', 'readFileString', 'readFile', 'ReadFileString']
+        for (let i = 0; i < names.length; i++) {
+            if (typeof fs[names[i]] !== 'function') continue
+            try {
+                const r = fs[names[i]](path)
+                if (typeof r === 'string') return r
+            } catch (e) { /* try the next one */ }
+        }
+        return null
+    }
+
+    // Ask the user for a file. kind: 'csv' | 'book' | 'any'. Returns the path or null (null also when WPS has no file dialog).
+    function pickFile(kind) {
+        const a = app()
+        const filters = {
+            csv: [['CSV / text files', '*.csv;*.txt;*.tsv']],
+            book: [['Workbooks', '*.xlsx;*.xlsm;*.xls;*.et;*.ett']],
+            any: [['Data files', '*.csv;*.txt;*.tsv;*.xlsx;*.xlsm;*.xls;*.et'], ['All files', '*.*']]
+        }[kind || 'any']
+        try {
+            const fd = a.FileDialog(3) // msoFileDialogFilePicker
+            try { fd.Filters.Clear(); filters.forEach(f => fd.Filters.Add(f[0], f[1])) } catch (e) { /* filters are optional */ }
+            try { fd.AllowMultiSelect = false; fd.Title = 'Choose a data file' } catch (e) { /* ignore */ }
+            if (fd.Show() !== -1) return null
+            return String(fd.SelectedItems.Item(1))
+        } catch (e) { /* no FileDialog: try GetOpenFilename */ }
+        try {
+            const r = a.GetOpenFilename(filters.map(f => f[0] + ',' + f[1]).join(','))
+            return r && r !== 'False' && r !== false ? String(r) : null
+        } catch (e) { return null }
+    }
+
+    function openedBook(path) {
+        const a = app()
+        const low = String(path).toLowerCase(), base = baseName(path).toLowerCase()
+        const n = count(a.Workbooks)
+        for (let i = 1; i <= n; i++) {
+            const b = item(a.Workbooks, i)
+            let full = ''
+            try { full = String(b.FullName || '') } catch (e) { full = '' }
+            if (full.toLowerCase() === low) return b
+            if (!/[\\\/]/.test(full) && String(b.Name).toLowerCase() === base) return b
+        }
+        return null
+    }
+
+    // Run fn(workbook) on another workbook file. It is opened read-only and closed again (unless it was open already).
+    function withBook(path, fn) {
+        if (!path) throw new Error('Pick a file')
+        const a = app()
+        let wb = openedBook(path)
+        if (wb) return fn(wb)
+        let prev = null
+        try { prev = a.ActiveWorkbook } catch (e) { prev = null }
+        let oldAlerts = true
+        try { oldAlerts = a.DisplayAlerts; a.DisplayAlerts = false } catch (e) { /* ignore */ }
+        return withScreenOff(() => {
+            try {
+                try { wb = a.Workbooks.Open(path, 0, true) } catch (e) {
+                    throw new Error('File "' + path + '" cannot be opened (' + (e.message || e) + '). Check that it exists and is not open in another program.')
+                }
+                if (!wb) throw new Error('File "' + path + '" cannot be opened')
+                return fn(wb)
+            } finally {
+                try { if (wb) wb.Close(false) } catch (e) { /* ignore */ }
+                try { if (prev) prev.Activate() } catch (e) { /* ignore */ }
+                try { a.DisplayAlerts = oldAlerts === undefined ? true : oldAlerts } catch (e) { /* ignore */ }
+            }
+        })
+    }
+
+    // What is inside another workbook (for the source picker).
+    function listFileItems(path) {
+        return withBook(path, wb => ({ sheets: listSheets(wb), tables: listTables(wb).map(t => t.name), names: listNames(wb) }))
+    }
+
+    function readCsv(spec) {
+        const text = readTextFile(spec.path)
+        if (text !== null) return E.tableFrom2D(E.parseCSV(text, spec.delimiter || 'auto'))
+        // no file API in this WPS: let WPS open the CSV as a workbook
+        return withBook(spec.path, wb => E.tableFrom2D(readValues(item(wb.Worksheets, 1).UsedRange)))
+    }
+
+    function readFileSource(spec) {
+        if (!spec.path) throw new Error('Pick a file')
+        if (spec.type === 'csv') return readCsv(spec)
+        return withBook(spec.path, wb => {
+            const it = spec.item || {}
+            if (it.type === 'table' || it.type === 'name') return readSource(wb, it)
+            let sheet = it.sheet
+            if (!sheet) sheet = listSheets(wb)[0]
+            if (!findSheet(wb, sheet)) throw new Error('Sheet "' + sheet + '" not found in ' + baseName(spec.path))
+            return readSource(wb, { type: 'range', sheet: sheet, address: it.address || '' })
+        })
+    }
+
+    // Read a sheet range / table / named range / file into a table (first row = headers).
     function readSource(wb, spec) {
+        if (spec && (spec.type === 'csv' || spec.type === 'file')) return readFileSource(spec)
         const rng = sourceRange(wb, spec)
         const all = readValues(rng)
         const skip = E.leadingBlankRows(all)   // empty rows above the header
@@ -824,7 +943,8 @@
     PQ.io = {
         STORE_SHEET, SCRATCH_SHEET, app, workbook, findSheet, listSheets, listTables, listNames,
         selectionInfo, readSource, readValues, evalFormula, writeOutput, writePivot, applyPivotFormats, applyPivotLayout, applyPivotStyle, hasPivotStyle: hasStyle, clearOutput, activateSheet, safeObjName, findPivot, findListObject,
-        loadQueries, saveQueries, cleanSheetName, parseCell, safeValue, isInternalSheet
+        loadQueries, saveQueries, cleanSheetName, parseCell, safeValue, isInternalSheet,
+        pickFile, readTextFile, listFileItems, withBook, baseName, isCsvPath
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.io
 })(typeof window !== 'undefined' ? window : globalThis)
