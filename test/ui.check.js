@@ -62,19 +62,35 @@ const init = mock + `
     const example = await page.textContent('#form .example')
     await page.screenshot({ path: path.join(shots, 'editor-custom.png') })
     // 3. save & load
-    // 2b. drag line between the step settings and the preview
-    const formH0 = await page.$eval('#form', e => e.offsetHeight)
+    // 2b. drag bar between the preview and the step settings (right panel): changes the panel width
+    const formW0 = await page.$eval('#form', e => e.offsetWidth)
     const spPos = () => page.$eval('#splitter', e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })
-    const drag = async toY => { const p = await spPos(); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x, toY, { steps: 5 }); await page.mouse.up() }
-    const y0 = (await spPos()).y
-    await drag(y0 + 120)
-    const formH1 = await page.$eval('#form', e => e.offsetHeight)
-    await drag(40)
-    const formH2 = await page.$eval('#form', e => e.offsetHeight)
-    console.log('drag line: form height', formH0, '-> down 120:', formH1, '-> to top:', formH2, '| saved', await page.evaluate(() => localStorage.getItem('pq_formHeight')))
-    if (Math.abs(formH1 - formH0 - 120) > 3 || formH2 !== 60) errors.push('drag line did not resize the step settings')
-    await drag(y0 + 60)
+    const drag = async toX => { const p = await spPos(); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(toX, p.y, { steps: 5 }); await page.mouse.up() }
+    const x0 = (await spPos()).x
+    await drag(x0 - 120)
+    const formW1 = await page.$eval('#form', e => e.offsetWidth)
+    await drag(1175)
+    const formW2 = await page.$eval('#form', e => e.offsetWidth)
+    console.log('drag bar: settings width', formW0, '-> left 120:', formW1, '-> to the right edge:', formW2, '| saved', await page.evaluate(() => localStorage.getItem('pq_formWidth')))
+    if (Math.abs(formW1 - formW0 - 120) > 3 || formW2 !== 240) errors.push('drag bar did not resize the step settings')
+    await drag(x0)
     if (await page.evaluate(() => String(window.getSelection()))) errors.push('dragging selected text')
+    // double-click: big, again: normal
+    await page.dblclick('#splitter')
+    const formW3 = await page.$eval('#form', e => e.offsetWidth)
+    await page.dblclick('#splitter')
+    const formW4 = await page.$eval('#form', e => e.offsetWidth)
+    console.log('drag bar double-click: big', formW3, '-> normal', formW4)
+    if (!(formW3 > formW0 + 100) || formW4 !== formW0) errors.push('double-click on the drag bar did not toggle big / normal')
+    // save chip + theme
+    const chip0 = await page.textContent('#saveChip')
+    await page.evaluate(() => document.activeElement && document.activeElement.blur()) // T works only outside fields
+    const th0 = await page.evaluate(() => document.documentElement.getAttribute('data-theme'))
+    await page.keyboard.press('t'); await page.keyboard.press('t')
+    const th1 = await page.evaluate(() => document.documentElement.getAttribute('data-theme') + '/' + localStorage.getItem('pq_theme'))
+    await page.evaluate(() => { localStorage.removeItem('pq_theme'); PQ.shell.applyTheme() })
+    console.log('save chip:', chip0, '| theme', th0, '-> T T ->', th1)
+    if (chip0.indexOf('Not saved') < 0) errors.push('save chip does not show "Not saved"')
     await page.screenshot({ path: path.join(shots, 'editor-splitter.png') })
     // 3. Load window: Table (the default for a new query)
     await page.fill('#qName', 'SalesReport')
@@ -163,6 +179,7 @@ const init = mock + `
     await page.waitForSelector('#steps li')
     await add('Keep rows')
     await page.fill('#qName', 'Draft_Query')
+    await page.click('#btnMore')
     await page.click('#btnMin')
     await page.waitForFunction(() => window.__pqMinimised === true && window.__closed === true)
     const draft = JSON.parse(await page.evaluate(() => Application.PluginStorage.getItem('pq_draft')))
@@ -254,14 +271,13 @@ const init = mock + `
     await page.click('#steps li.sel .tools button.danger')
     await page.waitForTimeout(50)
 
-    // 5e. collapse the steps list and the step settings (double-click on the drag line resets its size first)
-    await page.dblclick('#splitter')
+    // 5e. collapse the steps list and the step settings (right panel)
     const pvBefore = await page.$eval('#pvBody', e => e.getBoundingClientRect())
     await page.click('#btnSide')
     await page.click('#btnForm')
     const pvAfter = await page.$eval('#pvBody', e => e.getBoundingClientRect())
     console.log('preview size before:', Math.round(pvBefore.width) + 'x' + Math.round(pvBefore.height), 'after collapse:', Math.round(pvAfter.width) + 'x' + Math.round(pvAfter.height), '| button:', await page.textContent('#btnForm'))
-    if (!(pvAfter.width > pvBefore.width + 150 && pvAfter.height > pvBefore.height + 100)) errors.push('collapse did not make the preview bigger')
+    if (!(pvAfter.width > pvBefore.width + 400)) errors.push('collapse did not make the preview bigger')
     await page.screenshot({ path: path.join(shots, 'editor-collapsed.png') })
     await page.reload()
     await page.waitForSelector('#steps li', { state: 'attached' })

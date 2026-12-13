@@ -118,7 +118,24 @@
     function status(text, kind) {
         const s = document.getElementById('status')
         s.className = 'status' + (kind ? ' ' + kind : '')
-        s.textContent = text || ''
+        document.getElementById('statusText').textContent = text || '' // the key hints on the right stay
+        // a toast too for results and failures; not for "Step 2: …" preview errors, which the steps list and the form already show
+        if (text && (kind === 'ok' || kind === 'error') && !/^(Source|Step \d+): /.test(text)) PQ.shell.toast(text, kind)
+    }
+
+    // Save chip in the top bar: "● Not saved" / "✓ Saved 8:31 PM" (time of the last save in this window).
+    function setSaveChip() {
+        const c = document.getElementById('saveChip')
+        if (!c) return
+        const unsaved = S.dirty || !S.originalName // a new query is not in the workbook until the first save
+        let text = '✓ Saved'
+        if (unsaved) text = '● Not saved'
+        else if (S.savedAt) {
+            const hh = S.savedAt.getHours(), mm = S.savedAt.getMinutes()
+            text += ' ' + (hh % 12 || 12) + ':' + (mm < 10 ? '0' : '') + mm + (hh < 12 ? ' AM' : ' PM')
+        }
+        if (c.textContent !== text) c.textContent = text
+        c.className = 'chip-save' + (unsaved ? ' wait' : '')
     }
 
     // ---------- data the forms need ----------
@@ -151,6 +168,7 @@
             recompute()
             if (redraw) renderForm()
         }, full ? 0 : 450)
+        setSaveChip()
     }
 
     // ---------- source picker (used by Source, Append and Merge) ----------
@@ -1301,6 +1319,8 @@
         S.query.output = saved.output
         S.queries = R.listQueries(S.wbName).filter(x => x.name !== saved.name)
         S.dirty = false
+        S.savedAt = new Date()
+        setSaveChip()
         R.notifyChanged()
         return saved
     }
@@ -1346,20 +1366,30 @@
         document.getElementById('ldGo').onclick = () => { readDialog(); closeLoadDialog(); doLoad() }
         document.getElementById('loadDlg').addEventListener('keydown', ev => { if (ev.key === 'Escape') closeLoadDialog() })
         document.getElementById('btnMin').onclick = minimise
+        // Close with unsaved changes: no question box. The first click warns, a second click within 4 s closes.
+        let closeAsked = 0
         document.getElementById('btnCancel').onclick = () => {
-            if (S.dirty && !confirm('Close without saving your changes?')) return
+            if (S.dirty && Date.now() - closeAsked > 4000) {
+                closeAsked = Date.now()
+                PQ.shell.toast('Unsaved changes. Click Close again to discard, or Minimise to keep them.', 'warn', 'Close', closeWindow, 4000)
+                return
+            }
             closeWindow()
         }
+        PQ.shell.moreMenu(document.getElementById('btnMore'), document.getElementById('moreMenu'))
+        document.getElementById('btnTheme').onclick = () => PQ.shell.cycleTheme()
     }
 
     // ---------- collapsible panes ----------
 
-    function pref(key, val) { // remembered per computer; never required
+    function pref(key, val, asNumber) { // remembered per computer; never required. pref(key, undefined, true) reads a number
         try {
+            if (val === undefined && asNumber) return parseInt(window.localStorage.getItem('pq_' + key) || '0', 10) || 0
             if (val === undefined) return window.localStorage.getItem('pq_' + key) === '1'
-            window.localStorage.setItem('pq_' + key, val ? '1' : '0')
+            if (val === null) window.localStorage.removeItem('pq_' + key)
+            else window.localStorage.setItem('pq_' + key, typeof val === 'number' ? String(val) : (val ? '1' : '0'))
         } catch (e) { /* storage blocked */ }
-        return false
+        return asNumber ? 0 : false
     }
 
     function setSide(collapsed) {
@@ -1369,29 +1399,35 @@
 
     function setForm(collapsed) {
         document.querySelector('.app').classList.toggle('form-collapsed', collapsed)
-        document.getElementById('btnForm').textContent = collapsed ? '▼ Show step settings' : '▲ Hide step settings'
+        document.getElementById('btnForm').textContent = collapsed ? '‹ Show settings' : 'Hide settings ›'
         pref('formCollapsed', collapsed)
     }
 
-    // Drag line between the step settings and the preview. The height is remembered.
-    const FORM_MIN = 60, PREVIEW_MIN = 90
-    function setFormHeight(h) {
+    // Drag bar between the preview and the step settings (right panel). The width is remembered.
+    // (setFormHeight keeps its old name; it now sets the WIDTH of the panel. 0 = normal width.)
+    const FORM_MIN = 240, PREVIEW_MIN = 280, FORM_WIDE = 520
+    function setFormHeight(w) {
         const form = document.getElementById('form')
-        if (!h) { form.classList.remove('sized'); form.style.height = ''; return }
-        const work = document.querySelector('.work')
-        const max = Math.max(FORM_MIN, work.clientHeight - PREVIEW_MIN - 7)
-        h = Math.round(Math.min(Math.max(h, FORM_MIN), max))
-        form.classList.add('sized')
-        form.style.height = h + 'px'
-        return h
+        if (!w) {
+            form.classList.remove('sized'); form.style.width = ''; form.style.flexBasis = ''
+        } else {
+            const work = document.querySelector('.work')
+            const max = Math.max(FORM_MIN, work.clientWidth - PREVIEW_MIN - 8)
+            w = Math.round(Math.min(Math.max(w, FORM_MIN), max))
+            form.classList.add('sized')
+            form.style.width = w + 'px'; form.style.flexBasis = w + 'px'
+        }
+        form.classList.toggle('wide', form.offsetWidth >= FORM_WIDE) // wide: labels beside the fields
+        return w
     }
 
     function bindSplitter() {
         const sp = document.getElementById('splitter'), form = document.getElementById('form'), appEl = document.querySelector('.app')
-        let startY = 0, startH = 0, dragging = false
+        let startX = 0, startW = 0, dragging = false, moved = false
         const move = ev => {
             if (!dragging) return
-            setFormHeight(startH + (ev.clientY - startY))
+            if (Math.abs(ev.clientX - startX) > 1) moved = true
+            if (moved) setFormHeight(startW - (ev.clientX - startX))
             ev.preventDefault()
         }
         const up = () => {
@@ -1399,24 +1435,25 @@
             dragging = false
             sp.classList.remove('drag'); appEl.classList.remove('dragging')
             document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up)
-            try { window.localStorage.setItem('pq_formHeight', String(form.offsetHeight)) } catch (e) { /* ignore */ }
+            if (moved) pref('formWidth', form.offsetWidth)
         }
         sp.addEventListener('mousedown', ev => {
             if (ev.button !== 0) return
-            dragging = true
-            startY = ev.clientY; startH = form.offsetHeight
+            dragging = true; moved = false
+            startX = ev.clientX; startW = form.offsetWidth
             sp.classList.add('drag'); appEl.classList.add('dragging')
             document.addEventListener('mousemove', move); document.addEventListener('mouseup', up)
             ev.preventDefault()
         })
+        // double-click: big <-> normal
         sp.addEventListener('dblclick', () => {
-            setFormHeight(0)
-            try { window.localStorage.removeItem('pq_formHeight') } catch (e) { /* ignore */ }
+            const bigW = Math.round(document.querySelector('.work').clientWidth * 0.55)
+            if (Math.abs(form.offsetWidth - bigW) > 4) pref('formWidth', setFormHeight(bigW))
+            else { setFormHeight(0); pref('formWidth', null) }
         })
-        let saved = 0
-        try { saved = parseInt(window.localStorage.getItem('pq_formHeight') || '0', 10) || 0 } catch (e) { saved = 0 }
+        const saved = pref('formWidth', undefined, true)
         if (saved) setFormHeight(saved)
-        window.addEventListener('resize', () => { if (form.classList.contains('sized')) setFormHeight(form.offsetHeight) })
+        window.addEventListener('resize', () => { if (form.classList.contains('sized')) setFormHeight(form.offsetWidth) })
     }
 
     function bindPanes() {
@@ -1480,6 +1517,12 @@
         buildAddMenu()
         recompute()
         renderForm()
+        // save chip: also follows changes made outside changed() (query name, Load window)
+        setSaveChip()
+        const chipSoon = () => setTimeout(setSaveChip, 0)
+        document.addEventListener('input', chipSoon, true)
+        document.addEventListener('change', chipSoon, true)
+        document.addEventListener('click', chipSoon, true)
     }
 
     window.PQEditor = { state: S, recompute, renderForm }
