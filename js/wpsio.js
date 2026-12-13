@@ -1118,6 +1118,147 @@
         try { ws.Range(lastOutput.address).Clear() } catch (e) { /* ignore */ }
     }
 
+    // ---------- Report: our own pivot, written as normal formatted cells ----------
+
+    function reportLib() { return PQ.report || require('./report.js') }
+
+    // "B2:N9" or "B2" -> { c1, r1, c2, r2 } (null when it is not a plain block)
+    function parseBlock(address) {
+        const m = /^\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?$/.exec(String(address || '').trim())
+        if (!m) return null
+        const a = { c1: E.colNumber(m[1]), r1: parseInt(m[2], 10) }
+        a.c2 = m[3] ? E.colNumber(m[3]) : a.c1
+        a.r2 = m[4] ? parseInt(m[4], 10) : a.r1
+        return a
+    }
+
+    // The cells this query filled last time on this sheet (null when it wrote to another sheet, or nothing).
+    function reportOldArea(ws, lastOutput) {
+        if (!lastOutput || String(lastOutput.sheet).toLowerCase() !== String(ws.Name).toLowerCase()) return null
+        if (lastOutput.kind === 'pivot') {
+            let a = ''
+            try { const pt = findPivot(ws, lastOutput.pivot); if (pt) a = getAddress(pt.TableRange2) } catch (e) { a = '' }
+            return parseBlock(a) || parseBlock(lastOutput.address)
+        }
+        return parseBlock(lastOutput.address)
+    }
+
+    // The report never writes over the user's cells: every cell of the new block (outside the old output) must be empty.
+    function reportAreaFree(ws, block, old, address) {
+        let data
+        try { data = readValues(ws.Range(address)) } catch (e) { return }
+        for (let r = 0; r < data.length; r++) {
+            const row = data[r] || []
+            for (let c = 0; c < row.length; c++) {
+                const v = row[c]
+                if (v === null || v === undefined || v === '') continue
+                const rr = block.r1 + r, cc = block.c1 + c
+                if (old && rr >= old.r1 && rr <= old.r2 && cc >= old.c1 && cc <= old.c2) continue
+                let txt = String(v).replace(/\s+/g, ' ')
+                if (txt.length > 24) txt = txt.slice(0, 24) + '…'
+                const e = new Error('Report: cell ' + E.colLetter(cc) + rr + ' on sheet "' + ws.Name + '" is not empty ("' + txt + '"). The report needs ' + address +
+                    '. Nothing was written. Move or delete your cells there, or pick another sheet or cell in Load….')
+                e.code = 'notfree'
+                throw e
+            }
+        }
+    }
+
+    /*
+     * Load as a Report: the grouped summary made by PQ.report.buildReport goes to the sheet as normal cells
+     * with number formats and the style (q.pivotStyle, by row kind). It is rebuilt on every refresh.
+     * Returns { sheet, address, kind: 'report' }.
+     */
+    function writeReport(wb, query, table, lastOutput, output) {
+        const RP = reportLib()
+        if (!query || !query.report) throw new Error('Report: no report is set up for this query yet. Open the query (Edit), click Load… and choose the fields.')
+        const style = RP.styleFor(query.pivotStyle)
+        const rep = RP.buildReport(table, query.report, { style: style })
+        output = output || query.output || {}
+        const sheetName = cleanSheetName(output.sheet || query.name)
+        const start = parseCell(output.cell)
+        const c1 = start.col, r1 = start.row, c2 = c1 + rep.cols - 1, r2 = r1 + rep.rows - 1
+        if (c2 > 16384 || r2 > 1048576) throw new Error('Report: the report (' + rep.rows + ' rows × ' + rep.cols + ' columns) does not fit on the sheet from cell ' + E.colLetter(c1) + r1 + '. Pick a cell nearer to A1.')
+        const address = rangeAddr(c1, r1, c2, r2)
+        const L = rep.labelCols, HR = rep.headRows
+        return withScreenOff(() => {
+            let ws = findSheet(wb, sheetName)
+            const old = ws ? reportOldArea(ws, lastOutput) : null
+            if (ws) reportAreaFree(ws, { c1: c1, r1: r1, c2: c2, r2: r2 }, old, address)
+            clearOutput(wb, lastOutput)
+            if (!ws) ws = addSheet(wb, sheetName, false)
+            const R = (ra, ca, rb, cb) => ws.Range(rangeAddr(c1 + ca, r1 + ra, c1 + cb, r1 + rb))
+            const whole = ws.Range(address)
+            try { whole.Clear() } catch (e) { /* ignore */ }
+
+            // indent: the cell property when this WPS has it, else spaces in front of the label
+            let useIndent = false
+            if (rep.indents.some(k => k > 0)) {
+                const probe = E.colLetter(c1) + r1
+                try { ws.Range(probe).IndentLevel = 1; useIndent = ws.Range(probe).IndentLevel === 1; ws.Range(probe).IndentLevel = 0 } catch (e) { useIndent = false }
+            }
+            // number formats first (so text and dates go in right), body rows only
+            if (rep.rows > HR) {
+                rep.numFormats.forEach((f, c) => {
+                    if (f) try { R(HR, c, rep.rows - 1, c).NumberFormat = f } catch (e) { /* ignore */ }
+                })
+            }
+            // values, in blocks
+            const safe = v => (typeof v === 'string' && E.isErrorValue(v) ? "'" + v : safeValue(v))
+            for (let at = 0; at < rep.rows; at += WRITE_ROWS) {
+                const part = []
+                for (let r = at; r < Math.min(rep.rows, at + WRITE_ROWS); r++) {
+                    const src = rep.cells[r], o = new Array(rep.cols)
+                    for (let c = 0; c < rep.cols; c++) o[c] = safe(src[c])
+                    if (!useIndent && rep.indents[r] > 0 && typeof src[0] === 'string') o[0] = safe(new Array(rep.indents[r] * 3 + 1).join(' ') + src[0])
+                    part.push(o)
+                }
+                R(at, 0, at + part.length - 1, rep.cols - 1).Value2 = part
+            }
+            // totals as real formulas (the value stays when a formula cannot be set)
+            rep.formulas.forEach(f => {
+                try { R(f.r, f.c, f.r, f.c).Formula = RP.formulaText(f, r1, c1) } catch (e) { /* ignore */ }
+            })
+
+            // style
+            if (style.font) { try { whole.Font.Name = String(style.font) } catch (e) { /* ignore */ } }
+            const sz = parseFloat(style.size)
+            if (sz > 0) { try { whole.Font.Size = sz } catch (e) { /* ignore */ } }
+            RP.stylePlan(rep, style).forEach(b => { fmtPart(R(b.r1, b.c1, b.r2, b.c2), b.part) })
+            if (style.border === 'thin' || style.border === 'outside') setBorders(whole, style.border)
+            if (rep.cols > L) { try { R(0, L, HR - 1, rep.cols - 1).HorizontalAlignment = -4152 } catch (e) { /* ignore */ } } // value headers: right
+            rep.headSpans.forEach(sp => { try { R(sp.r, sp.c, sp.r, sp.c + sp.span - 1).HorizontalAlignment = 7 } catch (e) { /* ignore */ } }) // centre across
+            if (useIndent) {
+                let from = -1, lvl = 0
+                for (let r = 0; r <= rep.rows; r++) {
+                    const k = r < rep.rows ? rep.indents[r] : -1
+                    if (k !== lvl) {
+                        if (lvl > 0) try { R(from, 0, r - 1, 0).IndentLevel = lvl } catch (e) { /* ignore */ }
+                        from = r; lvl = k
+                    }
+                }
+            }
+            if (style.wrap === 'yes') { try { whole.WrapText = true; whole.VerticalAlignment = -4160 } catch (e) { /* ignore */ } }
+
+            // column widths: fit to the text, but a label column is never wider than the label width (then it wraps)
+            const sameSpot = !!old && lastOutput.kind === 'report' && old.c1 === c1
+            if (!(style.widths === 'keep' && sameSpot)) {
+                try { ws.Range(E.colLetter(c1) + ':' + E.colLetter(c2)).Columns.AutoFit() } catch (e) { /* ignore */ }
+                const cap = parseFloat(style.labelWidth) > 0 ? parseFloat(style.labelWidth) : 60
+                for (let c = 0; c < L; c++) {
+                    let w = 0
+                    try { w = Number(R(0, c, 0, c).ColumnWidth) } catch (e) { w = 0 }
+                    if (w > cap) {
+                        try { R(0, c, rep.rows - 1, c).ColumnWidth = cap } catch (e) { /* ignore */ }
+                        if (style.wrap !== 'no') try { R(0, c, rep.rows - 1, c).WrapText = true; whole.VerticalAlignment = -4160 } catch (e) { /* ignore */ }
+                    }
+                }
+                try { whole.EntireRow.AutoFit() } catch (e) { /* ignore */ }
+            }
+            return { sheet: String(ws.Name), address: address, kind: 'report' }
+        })
+    }
+
     // ---------- saving queries inside the workbook ----------
 
     function loadQueries(wb) {
@@ -1170,5 +1311,6 @@
         pickFile, readTextFile, listFileItems, setFileCache, withBook, baseName, isCsvPath,
         checkOutput, locateOutput, sourceSheetName, formulaNeeds
     }
+    PQ.io.writeReport = writeReport
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.io
 })(typeof window !== 'undefined' ? window : globalThis)

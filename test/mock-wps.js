@@ -216,6 +216,8 @@
 
     function evalFormula(ws, f, depth) {
         if (depth > 50) return '#REF!'
+        const agg = evalSubtotal(ws, f, depth)   // =SUBTOTAL(9,A1:A9), used by the Report totals
+        if (agg !== undefined) return agg
         let body = f.slice(1)
         const strs = []
         body = body.replace(/"((?:[^"]|"")*)"/g, (m, s) => { strs.push(s.replace(/""/g, '"')); return '\u0000' + (strs.length - 1) + '\u0000' })
@@ -234,6 +236,20 @@
                 (a, b, c) => (a ? b : c), (a, n) => Math.round(a * Math.pow(10, n || 0)) / Math.pow(10, n || 0), s => String(s).toUpperCase(),
                 (...a) => a.reduce((x, y) => x + (typeof y === 'number' ? y : 0), 0))
         } catch (e) { return '#VALUE!' }
+    }
+
+    // =SUBTOTAL(9,B2:B9): sum of the numbers, cells that are SUBTOTAL formulas themselves are left out (like the real one)
+    function evalSubtotal(ws, f, depth) {
+        const m = /^=SUBTOTAL\(9,\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\)$/.exec(String(f))
+        if (!m) return undefined
+        let sum = 0
+        for (let r = +m[2]; r <= +m[4]; r++) for (let c = colNum(m[1]); c <= colNum(m[3]); c++) {
+            const x = ws.cells.get(r + ',' + c)
+            if (!x || (x.f && /SUBTOTAL\(/i.test(x.f))) continue
+            const v = x.f ? evalFormula(ws, x.f, depth + 1) : x.v
+            if (typeof v === 'number') sum += v
+        }
+        return Math.round(sum * 1e9) / 1e9
     }
 
     function Rng(ws, a) { this.ws = ws; Object.assign(this, a) }
@@ -284,6 +300,11 @@
             get() { const x = this.ws.cells.get(this.r1 + ',' + this.c1); return x ? x.fmt : 'General' },
             set(v) { for (let r = this.r1; r <= Math.min(this.r2, this.r1 + 100000); r++) for (let c = this.c1; c <= this.c2; c++) this.ws.cell(r, c).fmt = v }
         }
+    })
+    // more cell formatting the Report writer uses, kept in cell.st (indent, hAlign)
+    Object.defineProperties(Rng.prototype, {
+        IndentLevel: { set(v) { this.eachCell(c => { c.st = c.st || {}; c.st.indent = v }) }, get() { return this.styleOf().indent || 0 } },
+        HorizontalAlignment: { set(v) { this.eachCell(c => { c.st = c.st || {}; c.st.hAlign = v }) }, get() { return this.styleOf().hAlign } }
     })
     Rng.prototype.eachCell = function (fn) { for (let r = this.r1; r <= this.r2; r++) for (let c = this.c1; c <= this.c2; c++) fn(this.ws.cell(r, c)) }
     // a cell style as the fake stores it: { fill, color, bold, italic, underline, font, size, wrap }

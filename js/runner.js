@@ -8,7 +8,8 @@
  *   source: { type: 'range'|'table'|'name'|'query', sheet, address, name },
  *   steps: [ ...step objects, see engine.newStep() ],
  *   output: { sheet: 'SalesReport', cell: 'A1' },
- *   loadAs: 'table' | 'pivot' | 'range' | 'none'  (old queries: loadToSheet false = 'none', else 'range'),
+ *   loadAs: 'table' | 'pivot' | 'report' | 'range' | 'none'  (old queries: loadToSheet false = 'none', else 'range'),
+ *   report: { rows, cols, values, layout ... }  only for loadAs 'report', see js/report.js,
  *   lastOutput: { sheet, address, kind, table?, pivot?, dataSheet?, dataAddress? }, lastRefresh: ISO date, rowCount
  * }
  */
@@ -247,10 +248,11 @@
 
     function outputSheetName(q) { return IO.cleanSheetName((q.output && q.output.sheet) || q.name) }
 
-    const LOAD_KINDS = { table: 'Table', pivot: 'PivotTable', range: 'Plain range', none: 'Connection only' }
+    const LOAD_KINDS = { table: 'Table', pivot: 'PivotTable', report: 'Report', range: 'Plain range', none: 'Connection only' }
     const LOAD_HELP = {
         table: 'A WPS table with filter buttons and banded rows. Best for most results.',
         pivot: 'A PivotTable that reads the result (kept on a hidden sheet). Drag fields in the PivotTable panel; your layout stays after Refresh.',
+        report: 'A grouped summary made by Power Query Lite itself: any order, text in values, subtotals at every level. Rebuilt on every Refresh.',
         range: 'Plain cells with a coloured header row, no table.',
         none: 'Not written to a sheet. Other queries can still use it as a source.'
     }
@@ -260,6 +262,7 @@
         if (!LOAD_KINDS[kind]) throw new Error('Unknown load type: ' + kind)
         const q = findQuery(IO.loadQueries(IO.workbook(wbName)), name)
         if (!q) throw new Error('Query "' + name + '" not found')
+        if (kind === 'report' && !q.report) throw new Error('Set up the report in the editor first: Edit → Load…')
         const before = JSON.stringify(q)
         q.loadAs = kind
         q.loadToSheet = kind !== 'none'
@@ -318,19 +321,19 @@
         const others = queries.filter(o => String(o.name).toLowerCase() !== String(q.name).toLowerCase())
         const ctx = makeContext(wb, others, [String(q.name).toLowerCase()])
         const base = ctx.resolveSource(q.source)
-        const res = E.runSteps(base, q.steps, ctx, { liveTail: true })
+        const res = E.runSteps(base, q.steps, ctx, mode === 'report' ? {} : { liveTail: true }) // a report needs every column as values
         const out = { sheet: outName, cell: (q.output && q.output.cell) || 'A1' }
         // check before anything is removed or written: the place must be free, and a PivotTable needs rows
         if (mode === 'pivot' && !res.table.rows.length) throw new Error('A PivotTable needs at least one row of data. The query result is empty.')
-        if (mode !== 'pivot') IO.checkOutput(wb, res.table, res.live, out, last, { style: mode })
-        if (last) {
+        if (mode !== 'pivot' && mode !== 'report') IO.checkOutput(wb, res.table, res.live, out, last, { style: mode })
+        if (last && mode !== 'report') { // (the report writer checks the target cells first, then removes the old output itself)
             // a different kind of output, or an output that moved (also a plain range): remove the old one first
             const lastKind = last.kind || 'range'
             const moved = String(last.sheet).toLowerCase() !== outName.toLowerCase() ||
                 (lastKind === 'pivot' && String(last.address).toUpperCase() !== String(out.cell).toUpperCase())
             if (lastKind !== mode || moved) { IO.clearOutput(wb, last); last = null }
         }
-        const written = mode === 'pivot' ?
+        const written = mode === 'report' ? IO.writeReport(wb, q, res.table, last, out) : mode === 'pivot' ?
             IO.writePivot(wb, res.table, res.live, out, last, { queryName: q.name, pivotName: IO.safeObjName(q.name, 'PQ_'), layout: q.pivotLayout || null, style: q.pivotStyle || null }) :
             IO.writeOutput(wb, res.table, res.live, out, last, { style: mode, tableName: IO.safeObjName(q.name, 'PQ_') })
         q.output = { sheet: written.sheet, cell: (q.output && q.output.cell) || 'A1' }
