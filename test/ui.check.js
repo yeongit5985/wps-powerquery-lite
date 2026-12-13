@@ -132,6 +132,17 @@ const init = mock + `
     await page.locator('#ldPivot tr[data-field="Region"] select').nth(0).selectOption('compact')
     await page.locator('#ldPivot tr[data-field="Region"] select').nth(1).selectOption('no')
     await page.screenshot({ path: path.join(shots, 'editor-load-pivot.png') })
+    // PivotTable style: start from the "Clean grey" ready-made style, change the header fill, save it by name
+    await page.selectOption('#stPick', 'p:Clean grey')
+    await page.click('#ldStyle tr[data-part="values"] td:last-child input')       // zero as "-"
+    await page.locator('#ldStyle tr[data-part="header"] input[type=color]').nth(0).evaluate(e => { e.value = '#1f4e78'; e.dispatchEvent(new Event('input')) })
+    await page.fill('#stName', 'My grey')
+    await page.click('#stSave')
+    const pvSample = await page.$eval('#ldStyle .st-sample tr:first-child td', td => td.getAttribute('style'))
+    await page.$eval('#ldStyle', e => e.scrollIntoView())
+    await page.screenshot({ path: path.join(shots, 'editor-pivot-style.png') })
+    console.log('style sample header css:', pvSample, '| saved styles:', await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('pq_pivotStyles') || '{}')).join(',')))
+    if (pvSample.indexOf('#1f4e78') < 0) errors.push('style sample did not change')
     await page.click('#ldGo')
     await page.waitForFunction(() => window.__pqLoaded === true || document.getElementById('status').className.indexOf('error') >= 0, null, { timeout: 5000 })
     const pv = await page.evaluate(() => {
@@ -140,6 +151,9 @@ const init = mock + `
     })
     console.log('pivot load:', JSON.stringify(pv), '| summary:', await page.textContent('#btnLoadTo'))
     if (pv.pivots !== 1) errors.push('PivotTable not created')
+    const pst = await page.evaluate(() => PQ.runner.findQuery(PQ.runner.listQueries('Demo.xlsx'), 'BudgetPivot').pivotStyle)
+    console.log('pivot style saved:', JSON.stringify({ base: pst && pst.base, header: pst && pst.header, values: pst && pst.values }))
+    if (!pst || pst.base !== 'none' || pst.header.fill !== '#1f4e78' || !pst.values.zeroDash) errors.push('pivot style not saved')
     const lay = await page.evaluate(() => JSON.stringify(PQ.runner.findQuery(PQ.runner.listQueries('Demo.xlsx'), 'BudgetPivot').pivotLayout))
     console.log('pivot layout saved:', lay)
     if (lay !== JSON.stringify({ form: 'tabular', repeat: 'keep', subtotals: 'off', grand: 'keep', blank: 'keep', fields: { Region: { form: 'compact', repeat: 'no' } } })) errors.push('pivot layout not saved: ' + lay)

@@ -2,7 +2,7 @@
 # Installs Power Query Lite into WPS for Linux. Use "--uninstall" to remove it.
 set -euo pipefail
 NAME=PowerQueryLite
-VER=1.6.0
+VER=1.7.0
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$HOME/.local/share/Kingsoft/wps/jsaddons"
 DEST="$ROOT/${NAME}_${VER}"

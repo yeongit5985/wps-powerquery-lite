@@ -110,6 +110,8 @@ WPS opens with the add-in loaded. Press **F12** in the panel or editor to open t
 
    For a PivotTable you can also set the **PivotTable layout**: Compact / Outline / Tabular for the whole table, and per field (e.g. Section and BQ Description compact as headings above the items, Description / Unit / Rate in tabular columns), repeat item labels, subtotals and grand totals. **Use "BQ report" layout** sets this up in one click.
 
+   Below that, **PivotTable style** lets you design the look yourself (instead of a WPS template): colours and bold / italic / underline for the header, each row-field level, item rows (with a band colour), subtotals, grand total and values; font, size, borders, wrap text and column widths; zero as "-". Start from a ready-made style or your own saved one.
+
    Also choose the output sheet and the top-left cell. The sheet is created if it does not exist. The choice is saved with the query and used by **Refresh** and **Refresh all**. Click the blue "Load to" text at the top to change it later.
    - **Save** keeps the query without loading it.
    - **— Minimise** closes the window but keeps your unsaved work. Click **Continue editing** in the Queries panel to come back (or **Discard**).

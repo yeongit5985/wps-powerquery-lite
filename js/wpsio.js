@@ -493,6 +493,7 @@
             const formats = pivotFormats(table, live)
             applyPivotFormats(pt, formats)
             if (opts.layout) applyPivotLayout(pt, opts.layout)
+            if (opts.style) applyPivotStyle(pt, opts.style)
             return { sheet: String(ws.Name), address: cellAddr, kind: 'pivot', pivot: name, dataSheet: dataName, dataAddress: d.address, formats: formats }
         })
     }
@@ -559,6 +560,151 @@
             try { pt.ManualUpdate = false } catch (e) { /* ignore */ }
             layoutBusy = false
         }
+        return n
+    }
+
+    // ---------- PivotTable style (your own look instead of a WPS template) ----------
+    // style = { base: 'keep'|'none', font, size, border: 'keep'|'none'|'thin'|'outside', wrap: 'keep'|'yes'|'no',
+    //           widths: 'keep'|'auto', labelWidth,
+    //           header, levels: [l1, l2, l3], items, band, subtotal, grand, values }
+    // a part = { fill: '#rrggbb', color: '#rrggbb', bold, italic, underline } (missing = leave it)
+    function hexToBgr(hex) {
+        const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim())
+        if (!m) return null
+        const n = parseInt(m[1], 16)
+        return ((n >> 16) & 255) + ((n >> 8) & 255) * 256 + (n & 255) * 65536
+    }
+
+    function fmtPart(rng, p) {
+        if (!rng || !p) return 0
+        let n = 0
+        const fill = hexToBgr(p.fill), col = hexToBgr(p.color)
+        if (fill !== null) { try { rng.Interior.Color = fill; n++ } catch (e) { /* ignore */ } }
+        if (col !== null) { try { rng.Font.Color = col; n++ } catch (e) { /* ignore */ } }
+        if (p.bold) { try { rng.Font.Bold = true; n++ } catch (e) { /* ignore */ } }
+        if (p.italic) { try { rng.Font.Italic = true; n++ } catch (e) { /* ignore */ } }
+        if (p.underline) { try { rng.Font.Underline = 2; n++ } catch (e) { /* ignore */ } }
+        return n
+    }
+
+    function setBorders(rng, mode) {
+        if (!rng || !mode || mode === 'keep') return
+        // 7..12 = left, top, bottom, right, inside vertical, inside horizontal
+        const all = [7, 8, 9, 10, 11, 12]
+        all.forEach(i => {
+            let b = null
+            try { b = rng.Borders.Item(i) } catch (e) { try { b = rng.Borders(i) } catch (e2) { b = null } }
+            if (!b) return
+            const on = mode === 'thin' || (mode === 'outside' && i <= 10)
+            try { b.LineStyle = on ? 1 : -4142 } catch (e) { /* ignore */ }
+            if (on) try { b.Weight = 2 } catch (e) { /* ignore */ }
+        })
+    }
+
+    const pick = (p, k) => p && p[k] !== undefined && p[k] !== '' && p[k] !== false
+
+    function hasStyle(st) {
+        if (!st) return false
+        if (isSet(st.base) || isSet(st.border) || isSet(st.wrap) || isSet(st.widths) || st.font || st.size || st.labelWidth) return true
+        const parts = [st.header, st.items, st.band, st.subtotal, st.grand, st.values].concat(st.levels || [])
+        return parts.some(p => p && Object.keys(p).some(k => pick(p, k)))
+    }
+
+    // Zero shown as "-": add a zero section to a number format.
+    function zeroDashFormat(f) {
+        f = String(f || 'General')
+        if (/^general$/i.test(f)) f = '#,##0.##'
+        const parts = f.split(';')
+        if (parts.length >= 3) return f
+        const pos = parts[0], neg = parts[1] || '-' + pos
+        return pos + ';' + neg + ';"-"'
+    }
+
+    function applyPivotStyle(pt, st, formats) {
+        if (!pt || !hasStyle(st)) return 0
+        let tr = null
+        try { tr = pt.TableRange1 } catch (e) { tr = null }
+        if (!tr) return 0
+        const ws = tr.Worksheet
+        const r1 = tr.Row, c1 = tr.Column
+        const r2 = r1 + tr.Rows.Count - 1, c2 = c1 + tr.Columns.Count - 1
+        let db = null
+        try { db = pt.DataBodyRange } catch (e) { db = null }
+        const dTop = db ? db.Row : Math.min(r1 + 1, r2)
+        const dLeft = db ? db.Column : Math.min(c1 + 1, c2)
+        const R = (ra, ca, rb, cb) => ws.Range(rangeAddr(ca, ra, cb, rb))
+        const whole = R(r1, c1, r2, c2)
+        let n = 0
+        if (st.base === 'none') {
+            try { pt.TableStyle2 = '' } catch (e) { /* ignore */ }
+            try { whole.Interior.ColorIndex = -4142 } catch (e) { /* ignore */ }
+            try { whole.Font.ColorIndex = -4105 } catch (e) { /* ignore */ }
+            try { whole.Font.Bold = false; whole.Font.Italic = false; whole.Font.Underline = -4142 } catch (e) { /* ignore */ }
+        }
+        if (st.font) { try { whole.Font.Name = String(st.font); n++ } catch (e) { /* ignore */ } }
+        const sz = parseFloat(st.size)
+        if (sz > 0) { try { whole.Font.Size = sz; n++ } catch (e) { /* ignore */ } }
+        if (isSet(st.wrap)) { try { whole.WrapText = st.wrap === 'yes'; whole.VerticalAlignment = -4160; n++ } catch (e) { /* ignore */ } }
+        if (isSet(st.border)) { setBorders(whole, st.border); n++ }
+
+        // sort the body rows: grand total, subtotal or an item row (by the label text)
+        const kinds = []
+        if (dTop <= r2) {
+            let labels = []
+            try { labels = readValues(R(dTop, c1, r2, Math.max(c1, dLeft - 1))) } catch (e) { labels = [] }
+            labels.forEach((row, i) => {
+                const txt = row.map(v => (v === null || v === undefined ? '' : String(v))).join(' ').trim()
+                kinds.push(/grand total/i.test(txt) ? 'grand' : (/\stotal$/i.test(txt) || /^total\b/i.test(txt) ? 'sub' : 'item'))
+                void i
+            })
+        }
+        // bands on item rows (whole row)
+        if (pick(st.items, 'fill') || pick(st.band, 'fill') || pick(st.items, 'color')) {
+            let k = 0
+            kinds.forEach((kind, i) => {
+                if (kind !== 'item') return
+                n += fmtPart(R(dTop + i, c1, dTop + i, c2), (k++ % 2 === 1 && pick(st.band, 'fill')) ? Object.assign({}, st.items, st.band) : st.items)
+            })
+        }
+        // label levels: the cells of each row field
+        let rf = null
+        try { rf = coll(pt, 'RowFields') } catch (e) { rf = null }
+        const lv = st.levels || []
+        if (rf) {
+            let i = 0
+            eachItem(rf, pf => {
+                const p = lv[Math.min(i, lv.length - 1)]
+                i++
+                if (!p) return
+                let dr = null
+                try { dr = pf.DataRange } catch (e) { dr = null }
+                n += fmtPart(dr, p)
+            })
+        }
+        // value cells
+        if (db && st.values) n += fmtPart(db, { color: st.values.color, bold: st.values.bold, fill: st.values.fill })
+        if (st.values && st.values.zeroDash) {
+            let df = null
+            try { df = coll(pt, 'DataFields') } catch (e) { df = null }
+            if (df) eachItem(df, f => {
+                let cur = ''
+                try { cur = String(f.NumberFormat || '') } catch (e) { cur = '' }
+                const nf = zeroDashFormat(cur)
+                if (nf !== cur) try { f.NumberFormat = nf; n++ } catch (e) { /* ignore */ }
+            })
+        }
+        // subtotal and grand total rows
+        kinds.forEach((kind, i) => {
+            if (kind === 'sub') n += fmtPart(R(dTop + i, c1, dTop + i, c2), st.subtotal)
+            if (kind === 'grand') n += fmtPart(R(dTop + i, c1, dTop + i, c2), st.grand)
+        })
+        // header rows (above the data)
+        if (dTop > r1) n += fmtPart(R(r1, c1, dTop - 1, c2), st.header)
+        // column widths
+        if (st.widths === 'auto') { try { whole.Columns.AutoFit(); n++ } catch (e) { /* ignore */ } }
+        const lw = parseFloat(st.labelWidth)
+        if (lw > 0 && dLeft > c1) { try { R(r1, c1, r2, dLeft - 1).ColumnWidth = lw; n++ } catch (e) { /* ignore */ } }
+        void formats
         return n
     }
 
@@ -677,7 +823,7 @@
 
     PQ.io = {
         STORE_SHEET, SCRATCH_SHEET, app, workbook, findSheet, listSheets, listTables, listNames,
-        selectionInfo, readSource, readValues, evalFormula, writeOutput, writePivot, applyPivotFormats, applyPivotLayout, clearOutput, activateSheet, safeObjName, findPivot, findListObject,
+        selectionInfo, readSource, readValues, evalFormula, writeOutput, writePivot, applyPivotFormats, applyPivotLayout, applyPivotStyle, hasPivotStyle: hasStyle, clearOutput, activateSheet, safeObjName, findPivot, findListObject,
         loadQueries, saveQueries, cleanSheetName, parseCell, safeValue, isInternalSheet
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.io

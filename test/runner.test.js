@@ -313,6 +313,37 @@ t('load as PivotTable: hidden data sheet, refresh keeps the same PivotTable, swi
     fOther.LayoutForm = 1; fOther.LayoutCompactRow = true
     assert.strictEqual(IO.applyPivotLayout(pt, { form: 'keep', repeat: 'keep', fields: {} }), 0)
     assert.deepStrictEqual([fOther.LayoutForm, fOther.LayoutCompactRow], [1, true])
+    // style: header, label levels, bands, subtotal / grand total rows, zero as "-"
+    const grid = [['Section', 'Item', 'Sum of Qty'], ['A) STAIR', 'A.1', 5], [null, 'A.2', 0], ['A) STAIR Total', null, 5],
+        ['B) WALLS', 'B.1', 7], [null, 'B.2', 3], ['B) WALLS Total', null, 10], ['Grand Total', null, 15]]
+    const paint = () => { out.Range('A3:C10').Value2 = grid }
+    pt.box = { table: 'A3:C10', body: 'C4:C10' }
+    fSec.DataRange = out.Range('A4:A9'); fReg.DataRange = out.Range('B4:B8'); fOther.DataRange = out.Range('B4:B8')
+    paint()
+    const st = { base: 'none', border: 'thin', wrap: 'yes', size: '10', font: 'Arial',
+        header: { fill: '#D9E1F2', bold: true }, levels: [{ bold: true, underline: true }, { italic: true }],
+        items: {}, band: { fill: '#F2F2F2' }, subtotal: { bold: true, fill: '#EEEEEE' }, grand: { fill: '#404040', color: '#FFFFFF', bold: true },
+        values: { zeroDash: true } }
+    assert.strictEqual(IO.applyPivotStyle(pt, { base: 'keep', levels: [{}], header: {} }), 0)   // nothing chosen: nothing done
+    assert.ok(IO.applyPivotStyle(pt, st) > 5)
+    const S = a => out.Range(a).styleOf()
+    assert.strictEqual(pt.TableStyle2, '')
+    assert.deepStrictEqual([S('A3').fill, S('C3').bold], [0xF2E1D9, true])                      // #D9E1F2 as BGR
+    assert.deepStrictEqual([S('A4').bold, S('A4').underline, S('B4').italic], [true, true, true])
+    assert.deepStrictEqual([S('A4').fill, S('C5').fill, S('C7').fill, S('C8').fill], [undefined, 0xF2F2F2, undefined, 0xF2F2F2])
+    assert.deepStrictEqual([S('B6').bold, S('C6').fill], [true, 0xEEEEEE])
+    assert.deepStrictEqual([S('C10').fill, S('A10').color, S('B10').bold], [0x404040, 0xFFFFFF, true])
+    assert.deepStrictEqual([S('B5').fontSize, S('B5').fontName, S('B5').wrap], [10, 'Arial', true])
+    assert.ok(out.borders.some(b => b[0] === 'A3:C10' && b[2] === 1))
+    assert.strictEqual(fQty.NumberFormat, '#,##0.00;-#,##0.00;"-"')
+    // saved with the query: applied again on Refresh
+    const sq2 = R.findQuery(R.listQueries(WB), 'SalesPivot'); sq2.pivotStyle = st
+    R.saveQuery(WB, sq2, 'SalesPivot')
+    out.Range('A3:C10').Clear(); paint()
+    R.refresh(WB, 'SalesPivot')
+    assert.strictEqual(S('C10').fill, 0x404040)
+    assert.strictEqual(fQty.NumberFormat, '#,##0.00;-#,##0.00;"-"')                          // the user's own format stays
+    delete pt.box
     // switch to Connection only: PivotTable and data sheet are removed
     const sq = R.findQuery(R.listQueries(WB), 'SalesPivot'); sq.loadAs = 'none'; sq.loadToSheet = false
     R.saveQuery(WB, sq, 'SalesPivot')

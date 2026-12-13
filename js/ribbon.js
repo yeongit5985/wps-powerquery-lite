@@ -36,6 +36,7 @@ function pqFormatPivot(pt) {
         if (!lo || lo.kind !== "pivot" || lo.pivot !== name) return
         if (q.pivotLayout) IO.applyPivotLayout(pt, q.pivotLayout)
         if (lo.formats) IO.applyPivotFormats(pt, lo.formats)
+        if (q.pivotStyle) IO.applyPivotStyle(pt, q.pivotStyle)
     })
 }
 
