@@ -371,4 +371,57 @@ t('setLoad (panel "Load…"): connection only -> Table on another sheet -> conne
     assert.throws(() => R.setLoad(WB, 'Conn', 'chart', '', ''), /Unknown load type/)
 })
 
+// ---------- v2.0.0 ----------
+
+t('2.0 import from files: CSV (file API and fallback) + other workbook, opened read-only and closed', () => {
+    app.files['C:\\data\\boq.csv'] = { text: 'Section,Qty\nTower,5\nPodium,3\n' }
+    app.files['C:\\data\\other.xlsx'] = { sheets: { Summary: [['x']], Items: [['Section', 'QTY '], ['Tower', 2], ['Facilities', 4]] } }
+    // 1) no wps.FileSystem: WPS opens the CSV as a workbook
+    const before = app.books.length
+    let tb = IO.readSource(wb, { type: 'csv', path: 'C:\\data\\boq.csv' })
+    assert.deepStrictEqual(tb.columns, ['Section', 'Qty'])
+    assert.deepStrictEqual(tb.rows, [['Tower', 5], ['Podium', 3]])
+    assert.strictEqual(app.books.length, before)
+    assert.strictEqual(app.ActiveWorkbook, wb)
+    // 2) with the file API: our own CSV parser (quotes, semicolons)
+    globalThis.wps = { FileSystem: { ReadFile: p => (p === 'C:\\data\\eu.csv' ? 'Section;Qty\n"Tower; A";1,5\n' : null) } }
+    tb = IO.readSource(wb, { type: 'csv', path: 'C:\\data\\eu.csv' })
+    assert.deepStrictEqual(tb.rows, [['Tower; A', '1,5']])
+    delete globalThis.wps
+    // 3) another workbook: a named sheet, and the first sheet by default
+    tb = IO.readSource(wb, { type: 'file', path: 'C:\\data\\other.xlsx', item: { type: 'range', sheet: 'Items' } })
+    assert.deepStrictEqual(tb.rows, [['Tower', 2], ['Facilities', 4]])
+    assert.deepStrictEqual(IO.listFileItems('C:\\data\\other.xlsx').sheets, ['Summary', 'Items'])
+    assert.strictEqual(app.books.length, before)
+    assert.throws(() => IO.readSource(wb, { type: 'file', path: 'C:\\nope.xlsx' }), /cannot be opened/)
+    assert.throws(() => IO.readSource(wb, { type: 'file', path: 'C:\\data\\other.xlsx', item: { sheet: 'Gone' } }), /Sheet "Gone" not found/)
+    assert.strictEqual(E.sourceLabel({ type: 'file', path: 'C:\\data\\other.xlsx', item: { type: 'range', sheet: 'Items' } }), 'File: other.xlsx > Items')
+    // 4) a query on a CSV + another workbook appended with smart column matching
+    R.saveQuery(WB, { name: 'FromFiles', source: { type: 'csv', path: 'C:\\data\\boq.csv' },
+        steps: [{ type: 'append', sources: [{ type: 'file', path: 'C:\\data\\other.xlsx', item: { sheet: 'Items' } }], matchBy: 'smart' },
+            { type: 'groupby', groupBy: ['Section'], aggs: [{ name: 'Total', op: 'sum', column: 'Qty' }] }],
+        output: { sheet: 'FromFiles', cell: 'A1' }, loadAs: 'range' })
+    const res = R.refresh(WB, 'FromFiles')
+    assert.ok(!res.error, res.error)
+    const out = IO.readValues(wb.Worksheets.Item('FromFiles').UsedRange)
+    assert.deepStrictEqual(out, [['Section', 'Total'], ['Tower', 7], ['Podium', 3], ['Facilities', 4]])
+    // the file picker
+    app.nextPick = 'C:\\data\\boq.csv'
+    assert.strictEqual(IO.pickFile('csv'), 'C:\\data\\boq.csv')
+    assert.strictEqual(IO.pickFile('csv'), null)
+})
+
+t('2.0 duplicate a query, cell error codes become #N/A text', () => {
+    const copy = R.duplicateQuery(WB, 'FromFiles')
+    assert.strictEqual(copy.name, 'FromFiles (2)')
+    assert.strictEqual(copy.loadAs, 'none')
+    assert.ok(!copy.lastOutput)
+    assert.strictEqual(R.duplicateQuery(WB, 'FromFiles').name, 'FromFiles (3)')
+    const names = R.listQueries(WB).map(q => q.name)
+    assert.ok(names.indexOf('FromFiles (2)') === names.indexOf('FromFiles') + 1)
+    const ws = wb.Worksheets.Item('Budget')
+    const rng = { Rows: { Count: 1 }, Columns: { Count: 2 }, Value2: [[-2146826246, 5]], Worksheet: ws }
+    assert.deepStrictEqual(IO.readValues(rng), [['#N/A', 5]])
+})
+
 console.log(n + ' runner tests passed')

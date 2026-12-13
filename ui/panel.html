@@ -3,45 +3,60 @@
 <head>
     <meta charset="utf-8">
     <title>Queries</title>
-    <link rel="stylesheet" href="style.css?v=1.7.0">
+    <script>(function(){var t='light';try{var c=localStorage.getItem('pq_theme');t=(c==='light'||c==='dark')?c:((window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light')}catch(e){}document.documentElement.setAttribute('data-theme',t)})()</script>
+    <link rel="stylesheet" href="style.css?v=2.0.0">
     <style>
-        body { padding: 10px; }
-        h1 { font-size: 15px; margin: 0 0 2px; }
-        .toolbar { margin: 10px 0; }
-        .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
-        .card .name { font-weight: 600; font-size: 14px; word-break: break-all; }
-        .card .meta { color: var(--muted); font-size: 12px; margin: 2px 0 6px; word-break: break-all; }
-        .card .acts button { padding: 2px 8px; font-size: 12px; }
-        .card.bad { border-color: var(--danger); }
-        .badge { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--blue-soft); color: var(--blue); margin-left: 4px; font-weight: normal; }
-        .badge.k-pivot { background: #f3e8fb; color: #7a3fa0; }
-        .badge.k-table { background: var(--accent-soft); color: var(--accent); }
-        .badge.k-none { background: #eee; color: var(--muted); }
-        .draft { border: 1px solid var(--blue); background: var(--blue-soft); border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; }
+        body { padding: 12px; }
+        h1 { font-size: 15px; margin: 0; }
+        .top { display: flex; align-items: baseline; gap: 8px; }
+        #wbName { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .toolbar { margin: 12px 0; gap: 6px; }
+        .toolbar button { white-space: nowrap; padding: 5px 10px; }
+        .toolbar .more-btn { padding: 5px 8px; }
+        .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 8px; }
+        .card .name { font-weight: 600; font-size: 15px; word-break: break-word; }
+        .card .meta { color: var(--muted); font-size: 12px; margin: 2px 0 8px; word-break: break-word; font-variant-numeric: tabular-nums; }
+        .card .acts { gap: 6px; }
+        .card .acts button { padding: 3px 10px; font-size: 12px; }
+        .card.bad { border-color: var(--red); }
+        .badge { display: inline-block; font-size: 11px; padding: 0 8px; border-radius: 8px; background: var(--head); color: var(--muted); border: 1px solid var(--line); margin-left: 6px; font-weight: 400; vertical-align: 1px; }
+        .badge.k-table { background: var(--ok-bg); color: var(--ok-ink); border-color: transparent; }
+        .draft { background: var(--edit); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 8px; }
         .draft .dt { font-weight: 600; }
-        .draft .acts { margin-top: 6px; }
+        .draft .acts { margin-top: 8px; }
+        .draft .acts button { padding: 3px 10px; font-size: 12px; }
+        #btnResume { border-color: var(--accent); color: var(--accent); font-weight: 600; }
         .hidden { display: none; }
-        .acts button.on { background: var(--blue-soft); border-color: var(--blue); }
-        .ldbox { margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
-        .ldbox .kind { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
-        .ldbox .kind:hover { border-color: var(--blue); }
-        .ldbox .kind.on { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
-        .ldwhere { display: flex; align-items: center; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
+        .acts button.on { background: var(--sel); border-color: var(--accent); }
+        .ldbox { margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+        .ldbox .kind { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
+        .ldbox .kind:hover { background: var(--head); }
+        .ldbox .kind.on { border-color: var(--accent); background: var(--sel); font-weight: 600; }
+        .ldwhere { display: flex; align-items: center; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
         .ldwhere.off { opacity: .4; pointer-events: none; }
         .ldwhere .w-sheet { width: 130px; }
         .ldwhere .w-cell { width: 48px; }
         .empty { text-align: center; padding: 24px 8px; color: var(--muted); }
-        .tips { margin-top: 14px; font-size: 12px; color: var(--muted); }
+        .tips { margin: 16px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted); }
         .tips li { margin-bottom: 4px; }
+        .toasts { left: 12px; right: 12px; bottom: 12px; align-items: stretch; }
+        .toast { max-width: none; }
     </style>
 </head>
 <body>
-    <h1>Power Query Lite <span class="muted small" id="pqVer"></span></h1>
+    <div class="top"><h1>Power Query Lite</h1><span class="muted small" id="pqVer"></span></div>
     <div class="muted small" id="wbName"></div>
     <div class="row toolbar">
-        <button class="primary" id="btnNew">+ New query</button>
+        <button class="primary" id="btnNew" title="Make a new query">+ New</button>
         <button id="btnSel" title="New query using the selected range">From selection</button>
-        <button id="btnAll">Refresh all</button>
+        <button id="btnAll" title="Refresh every query in this workbook">Refresh all</button>
+        <span class="grow"></span>
+        <div class="more-wrap">
+            <button id="btnMore" class="more-btn" title="More: Theme">⋯</button>
+            <div id="moreMenu" class="menu hidden">
+                <button id="btnTheme" title="Light, dark, or same as Windows (key: T)">◐ Theme</button>
+            </div>
+        </div>
     </div>
     <div id="draft" class="hidden"></div>
     <div id="status"></div>
@@ -52,10 +67,11 @@
         <li>Custom columns at the end of a query are written as real formulas.</li>
     </ul>
 
-    <script src="../js/util.js?v=1.7.0"></script>
-    <script src="../js/engine.js?v=1.7.0"></script>
-    <script src="../js/wpsio.js?v=1.7.0"></script>
-    <script src="../js/runner.js?v=1.7.0"></script>
-    <script src="panel.js?v=1.7.0"></script>
+    <script src="../js/util.js?v=2.0.0"></script>
+    <script src="../js/engine.js?v=2.0.0"></script>
+    <script src="../js/wpsio.js?v=2.0.0"></script>
+    <script src="../js/runner.js?v=2.0.0"></script>
+    <script src="shell.js?v=2.0.0"></script>
+    <script src="panel.js?v=2.0.0"></script>
 </body>
 </html>

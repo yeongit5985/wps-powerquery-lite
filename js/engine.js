@@ -50,8 +50,123 @@
     function mustColumn(table, name, where) {
         if (isBlank(name) || String(name).trim() === '') throw err((where ? where + ': ' : '') + 'pick a column')
         const i = findColumn(table.columns, name)
-        if (i < 0) throw err((where ? where + ': ' : '') + 'column "' + name + '" not found')
+        if (i < 0) throw noColumn(table.columns, name, (where ? where + ': ' : '') + 'column "' + name + '" not found')
         return i
+    }
+
+    // "column not found" error that knows the closest existing names (for the one-click fix)
+    function noColumn(columns, name, msg) {
+        const e = err(msg)
+        e.code = 'nocolumn'
+        e.column = String(name)
+        e.suggest = closestColumns(columns, name, 3)
+        return e
+    }
+
+    // ---------- column name matching (append / merge / error help) ----------
+
+    // "PODIUM\n(Qty)" -> "podiumqty"
+    function colKey(name) {
+        return String(name === null || name === undefined ? '' : name).toLowerCase().replace(/[\s_\-.,:;()\[\]{}\/\\#'"`]+/g, '')
+    }
+    const SYNONYMS = [
+        ['qty', 'quantity', 'quan', 'qnty', 'qtty'], ['desc', 'description', 'descr', 'details'], ['amt', 'amount'],
+        ['no', 'number', 'num', 'nos', 'nbr'], ['uom', 'unit', 'units', 'unitofmeasure'], ['rate', 'unitrate', 'unitprice', 'price'],
+        ['ref', 'reference', 'refno'], ['loc', 'location'], ['dept', 'department'], ['cat', 'category'], ['dt', 'date'],
+        ['remark', 'remarks', 'note', 'notes', 'comment', 'comments'], ['id', 'code', 'itemcode', 'itemid', 'itemno'],
+        ['total', 'sum', 'grandtotal'], ['name', 'title'], ['sect', 'section'], ['lvl', 'level', 'floor']
+    ]
+    function canonKey(key) {
+        // word-level synonyms: replace each known word inside the key ("itemqty" -> "itemqty", "qty" -> "qty")
+        for (let g = 0; g < SYNONYMS.length; g++) if (SYNONYMS[g].indexOf(key) >= 0) return SYNONYMS[g][0]
+        if (key.length > 3 && /s$/.test(key)) return canonKey(key.slice(0, -1)) // plural
+        return key
+    }
+    function editDistance(a, b) {
+        if (a === b) return 0
+        const m = a.length, n = b.length
+        if (!m) return n
+        if (!n) return m
+        // with swapped neighbour letters as one edit ("Sectoin" -> "Section")
+        let pp = null, prev = []
+        for (let j = 0; j <= n; j++) prev.push(j)
+        for (let i = 1; i <= m; i++) {
+            const cur = [i]
+            for (let j = 1; j <= n; j++) {
+                let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+                if (pp && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, pp[j - 2] + 1)
+                cur.push(v)
+            }
+            pp = prev
+            prev = cur
+        }
+        return prev[n]
+    }
+    // 0..1, 1 = same name after cleaning
+    function nameSimilarity(a, b) {
+        const ka = colKey(a), kb = colKey(b)
+        if (!ka || !kb) return 0
+        if (ka === kb) return 1
+        if (canonKey(ka) === canonKey(kb)) return 0.95
+        // small typing differences only ("Sectoin" = "Section"); short names must match exactly or by synonym
+        if (Math.min(ka.length, kb.length) < 5) return 0
+        const d = editDistance(ka, kb)
+        const sim = 1 - d / Math.max(ka.length, kb.length)
+        return sim >= 0.8 ? sim : sim * 0.5
+    }
+    function closestColumns(columns, name, n) { // looser than matching: only used to offer fixes
+        return columns.map(c => {
+            const a = colKey(c), b = colKey(name)
+            const raw = a && b ? 1 - editDistance(a, b) / Math.max(a.length, b.length) : 0
+            return { c: c, s: Math.max(raw, nameSimilarity(c, name)) }
+        })
+            .filter(x => x.s >= 0.5).sort((a, b) => b.s - a.s).slice(0, n || 3).map(x => x.c)
+    }
+    /*
+     * For each column of "other", which column of "base" it should go into.
+     * Returns [{ from, to, how }]: how = 'same' (same name), 'similar' (looks alike), 'position', 'new' (to = null).
+     */
+    function matchColumns(baseCols, otherCols, by) {
+        const used = {}
+        const res = otherCols.map(c => ({ from: c, to: null, how: 'new' }))
+        if (by === 'position') {
+            res.forEach((r, i) => { if (i < baseCols.length) { r.to = baseCols[i]; r.how = colKey(baseCols[i]) === colKey(r.from) ? 'same' : 'position' } })
+            return res
+        }
+        res.forEach(r => {
+            const i = findColumn(baseCols, r.from)
+            if (i >= 0) { r.to = baseCols[i]; r.how = 'same'; used[i] = true }
+        })
+        if (by === 'name') return res
+        // best similar pairs first
+        const pairs = []
+        res.forEach((r, k) => {
+            if (r.to !== null) return
+            baseCols.forEach((b, i) => {
+                if (used[i]) return
+                const sim = nameSimilarity(b, r.from)
+                if (sim >= 0.8) pairs.push({ k: k, i: i, sim: sim })
+            })
+        })
+        pairs.sort((a, b) => b.sim - a.sim)
+        pairs.forEach(p => {
+            if (used[p.i] || res[p.k].to !== null) return
+            used[p.i] = true
+            res[p.k].to = baseCols[p.i]
+            res[p.k].how = 'similar'
+        })
+        return res
+    }
+    // Best guess for merge keys: a pair of matching column names, preferring id / code / no columns.
+    function suggestJoinKeys(leftCols, rightCols) {
+        let best = null
+        leftCols.forEach(l => rightCols.forEach(r => {
+            let sim = nameSimilarity(l, r)
+            if (sim < 0.8) return
+            if (/(^|[^a-z])(id|code|no|key|ref)([^a-z]|$)|id$|code$|no$/i.test(String(l))) sim += 0.5
+            if (!best || sim > best.sim) best = { left: l, right: r, sim: sim }
+        }))
+        return best ? { left: best.left, right: best.right } : null
     }
 
     function uniqueName(existing, wanted) {
@@ -209,7 +324,7 @@
                 let name = f.slice(i + 1, j).trim()
                 if (name[0] === '@') name = name.slice(1).trim()
                 const idx = findColumn(columns, name)
-                if (idx < 0) throw err('Unknown column [' + name + '] in formula')
+                if (idx < 0) throw noColumn(columns, name, 'Unknown column [' + name + '] in formula')
                 if (used.indexOf(columns[idx]) < 0) used.push(columns[idx])
                 out += colLetter(startCol + idx) + row
                 i = j + 1
@@ -243,12 +358,21 @@
             case 'table': return spec.name || '?'
             case 'name': return spec.name || '?'
             case 'query': return 'Query: ' + (spec.name || '?')
+            case 'csv': return 'CSV: ' + (fileBase(spec.path) || '?')
+            case 'file': {
+                const it = spec.item || {}
+                const inner = it.type === 'table' || it.type === 'name' ? it.name : (it.sheet ? it.sheet + (it.address ? '!' + it.address : '') : '')
+                return 'File: ' + (fileBase(spec.path) || '?') + (inner ? ' > ' + inner : '')
+            }
         }
         return '?'
     }
 
+    function fileBase(path) { return String(path || '').replace(/^.*[\\\/]/, '') }
+
     function sourceShortName(spec) {
         if (!spec) return 'Table'
+        if (spec.type === 'csv' || spec.type === 'file') return fileBase(spec.path).replace(/\.[^.]*$/, '') || 'File'
         if (spec.type === 'range') return spec.sheet || 'Table'
         return spec.name || 'Table'
     }
@@ -284,7 +408,9 @@
         keeprows: 'Keep rows',
         transpose: 'Transpose',
         index: 'Index column',
-        numformat: 'Format cells'
+        numformat: 'Format cells',
+        errors: 'Remove / replace errors',
+        conditional: 'If / then column'
     }
 
     // "Sum across columns" operations -> spreadsheet function
@@ -358,6 +484,16 @@
             case 'transpose': return s.useNames === false ? 'Rows become columns' : 'Rows become columns (keep names)'
             case 'numformat': return listShort(s.columns) + ' as ' + (NUM_CATS[s.category || 'general'] || '?') +
                 ((s.category || 'general') === 'general' ? '' : ' (' + (function () { try { return numFormatCode(s) } catch (e) { return '?' } })() + ')')
+            case 'errors': return (s.mode === 'replace' ? 'Replace errors with ' + JSON.stringify(isBlank(s.value) ? '' : String(s.value)) : 'Remove rows with errors') +
+                ' in ' + ((s.columns || []).length ? listShort(s.columns) : 'any column')
+            case 'conditional': {
+                const r0 = (s.rules || [])[0] || {}
+                return '"' + (s.name || '?') + '" = if ' + (r0.column || '?') + ' ' + (FILTER_OPS[r0.op] || r0.op || '') +
+                    (r0.op === 'blank' || r0.op === 'notblank' ? '' : ' ' + (r0.valueCol ? '[' + (r0.value || '?') + ']' : JSON.stringify(isBlank(r0.value) ? '' : String(r0.value)))) +
+                    ' then ' + (r0.outputCol ? '[' + (r0.output || '?') + ']' : JSON.stringify(isBlank(r0.output) ? '' : String(r0.output))) +
+                    ((s.rules || []).length > 1 ? ' (+' + (s.rules.length - 1) + ' more)' : '') + ' else ' +
+                    (s.elseCol ? '[' + (s.elseValue || '?') + ']' : JSON.stringify(isBlank(s.elseValue) ? '' : String(s.elseValue)))
+            }
             case 'index': return '"' + (s.name || 'Index') + '" = ' + (s.start === undefined || s.start === '' ? 1 : s.start) + ', ' +
                 (s.step === undefined || s.step === '' ? 1 : s.step) + '…'
         }
@@ -379,7 +515,7 @@
 
     function newStep(type) {
         switch (type) {
-            case 'append': return { type: 'append', sources: [], sourceColumn: '' }
+            case 'append': return { type: 'append', sources: [], sourceColumn: '', matchBy: 'smart', maps: [] }
             case 'merge': return { type: 'merge', source: null, kind: 'left', leftKeys: [''], rightKeys: [''], columns: null, prefix: '', ignoreCase: false }
             case 'custom': return { type: 'custom', name: 'Custom', formula: '=', format: '', asValues: false }
             case 'select': return { type: 'select', columns: null }
@@ -406,10 +542,32 @@
             case 'removeblank': return { type: 'removeblank', columns: [] }
             case 'keeprows': return { type: 'keeprows', mode: 'top', count: 10, start: 1 }
             case 'transpose': return { type: 'transpose', useNames: true }
+            case 'errors': return { type: 'errors', columns: [], mode: 'remove', value: '' }
+            case 'conditional': return { type: 'conditional', name: 'Result', rules: [{ column: '', op: 'eq', value: '', valueCol: false, output: '', outputCol: false }], elseValue: '', elseCol: false }
             case 'index': return { type: 'index', name: 'Index', start: 1, step: 1, position: 'first' }
             case 'numformat': return { type: 'numformat', columns: [], category: 'number', decimals: 2, thousands: true, negative: 'minus', symbol: 'RM', code: '', digits: 5, custom: '', dateOrder: 'dmy' }
         }
         throw err('Unknown step type: ' + type)
+    }
+
+    /*
+     * Append: rows of other tables go under this one.
+     *   s.matchBy: 'name' (same names only) | 'smart' (also names that look alike: "Qty" = "QTY " = "Quantity") | 'position'
+     *   s.maps[k]: [{ from, to, skip }] fixes chosen by hand for source k (to '' = add as a new column)
+     */
+    function appendPlan(baseCols, otherCols, by, fixes) {
+        const plan = matchColumns(baseCols, otherCols, by || 'name')
+        ;(fixes || []).forEach(f => {
+            if (!f) return
+            const k = findColumn(otherCols, f.from)
+            if (k < 0) return
+            if (f.skip) { plan[k].to = null; plan[k].how = 'skip'; return }
+            const to = isBlank(f.to) ? '' : String(f.to).trim()
+            if (!to) { plan[k].to = null; plan[k].how = 'new'; return }
+            plan[k].to = to
+            plan[k].how = 'hand'
+        })
+        return plan
     }
 
     function stepAppend(t, s, ctx) {
@@ -419,22 +577,29 @@
         const tagCol = s.sourceColumn ? String(s.sourceColumn).trim() : ''
         const parts = [{ table: t, label: s.baseLabel || 'Base' }]
         sources.forEach(spec => parts.push({ table: ctx.resolveSource(spec), label: sourceShortName(spec) }))
-        // union of columns, in order of first appearance
+        const maps = []
         for (let p = 1; p < parts.length; p++) {
             const pt = parts[p].table
-            pt.columns.forEach((c, i) => {
-                const k = findColumn(out.columns, c)
-                if (k < 0) {
-                    out.columns.push(c)
+            const plan = appendPlan(out.columns.slice(), pt.columns, s.matchBy, (s.maps || [])[p - 1])
+            maps.push(plan.map((m, i) => {
+                if (m.how === 'skip') return -1
+                let k = m.to === null ? -1 : findColumn(out.columns, m.to)
+                if (k < 0) { // a new column
+                    k = out.columns.length
+                    out.columns.push(m.to === null ? uniqueName(out.columns, pt.columns[i]) : m.to)
                     out.formats.push(pt.formats[i] || null)
                     out.rows.forEach(r => r.push(null))
                 } else if (!out.formats[k] && pt.formats[i]) out.formats[k] = pt.formats[i]
-            })
+                return k
+            }))
         }
         for (let p = 1; p < parts.length; p++) {
-            const pt = parts[p].table
-            const map = out.columns.map(c => findColumn(pt.columns, c))
-            pt.rows.forEach(r => out.rows.push(map.map(i => (i < 0 ? null : r[i]))))
+            const target = maps[p - 1]
+            parts[p].table.rows.forEach(r => {
+                const row = out.columns.map(() => null)
+                target.forEach((k, i) => { if (k >= 0 && (row[k] === null || isBlank(row[k]))) row[k] = r[i] === undefined ? null : r[i] })
+                out.rows.push(row)
+            })
         }
         if (tagCol) {
             const name = uniqueName(out.columns, tagCol)
@@ -1584,6 +1749,211 @@
 
     function isFormulaStep(s) { return !!s && (s.type === 'custom' || s.type === 'rowcalc') && !s.asValues }
 
+    // ---------- errors in cells ----------
+
+    const ERROR_RE = /^#(N\/A|VALUE!|REF!|DIV\/0!|NUM!|NAME\?|NULL!|SPILL!|CALC!|FIELD!|GETTING_DATA|BLOCKED!|CONNECT!|UNKNOWN!)$/
+    // Excel / WPS COM error codes (CVErr) as Value2 may return them
+    const CVERR = { '-2146826281': '#DIV/0!', '-2146826246': '#N/A', '-2146826259': '#NAME?', '-2146826288': '#NULL!',
+        '-2146826252': '#NUM!', '-2146826265': '#REF!', '-2146826273': '#VALUE!' }
+    function isErrorValue(v) { return typeof v === 'string' && ERROR_RE.test(v) }
+    function errorText(v) { // cell value -> '#N/A' etc. when it is an error code, else null
+        if (typeof v === 'number' && CVERR[String(v)]) return CVERR[String(v)]
+        if (isErrorValue(v)) return v
+        return null
+    }
+
+    function stepErrors(t, s) {
+        const idx = (s.columns || []).length ? s.columns.map(c => mustColumn(t, c, 'Errors')) : t.columns.map((c, i) => i)
+        const out = cloneTable(t)
+        if (s.mode === 'replace') {
+            const v = autoType(isBlank(s.value) ? '' : String(s.value))
+            out.rows.forEach(r => idx.forEach(i => { if (isErrorValue(r[i])) r[i] = v }))
+        } else out.rows = out.rows.filter(r => !idx.some(i => isErrorValue(r[i])))
+        return out
+    }
+
+    // ---------- If / then column (no formula) ----------
+
+    function stepConditional(t, s) {
+        const name = String(s.name || '').trim()
+        if (!name) throw err('If / then column: give the new column a name')
+        if (findColumn(t.columns, name) >= 0) throw err('If / then column: a column named "' + name + '" already exists')
+        const rules = (s.rules || []).filter(r => r && !isBlank(r.column))
+        if (!rules.length) throw err('If / then column: pick a column in the first "If" row')
+        const plan = rules.map((r, k) => {
+            const where = 'If / then column (rule ' + (k + 1) + ')'
+            if (!FILTER_OPS[r.op || 'eq']) throw err(where + ': unknown condition ' + r.op)
+            return {
+                col: mustColumn(t, r.column, where), op: r.op || 'eq',
+                valCol: r.valueCol ? mustColumn(t, r.value, where) : -1, value: r.value,
+                outCol: r.outputCol ? mustColumn(t, r.output, where) : -1, output: autoType(isBlank(r.output) ? '' : String(r.output))
+            }
+        })
+        const elseCol = s.elseCol ? mustColumn(t, s.elseValue, 'If / then column (else)') : -1
+        const elseVal = autoType(isBlank(s.elseValue) ? '' : String(s.elseValue))
+        const out = cloneTable(t)
+        out.columns.push(name)
+        out.formats.push(null)
+        out.rows.forEach(r => {
+            let v = elseCol >= 0 ? r[elseCol] : elseVal
+            for (let k = 0; k < plan.length; k++) {
+                const p = plan[k]
+                if (filterTest(r[p.col], p.op, p.valCol >= 0 ? r[p.valCol] : p.value)) { v = p.outCol >= 0 ? r[p.outCol] : p.output; break }
+            }
+            r.push(v === undefined ? null : v)
+        })
+        // a copied column keeps its number format when every rule copies the same column
+        const copied = plan.map(p => p.outCol).concat([elseCol]).filter(c => c >= 0)
+        if (copied.length && copied.every(c => c === copied[0]) && plan.every(p => p.outCol >= 0) && elseCol >= 0) out.formats[out.columns.length - 1] = t.formats[copied[0]] || null
+        return out
+    }
+
+    // ---------- column profile (shown above the preview) ----------
+
+    function profileColumn(t, i) {
+        let blanks = 0, errors = 0, nums = 0, min = null, max = null, nmin = null, nmax = null
+        const seen = new Set()
+        t.rows.forEach(r => {
+            const v = r[i]
+            if (isBlank(v) || (typeof v === 'string' && v.trim() === '')) { blanks++; return }
+            if (isErrorValue(v)) { errors++; return }
+            seen.add(typeof v === 'string' ? 's:' + v : 'v:' + String(v))
+            if (typeof v === 'number') {
+                nums++
+                if (nmin === null || v < nmin) nmin = v
+                if (nmax === null || v > nmax) nmax = v
+            } else {
+                if (min === null || compare(v, min) < 0) min = v
+                if (max === null || compare(v, max) > 0) max = v
+            }
+        })
+        const filled = t.rows.length - blanks - errors
+        const numeric = filled > 0 && nums === filled
+        return {
+            rows: t.rows.length, blanks: blanks, errors: errors, distinct: seen.size, unique: seen.size === filled && filled > 0,
+            numeric: numeric, min: numeric ? nmin : (nums && !min ? nmin : min), max: numeric ? nmax : (nums && !max ? nmax : max)
+        }
+    }
+    function profileTable(t) { return t.columns.map((c, i) => profileColumn(t, i)) }
+
+    // ---------- CSV text -> 2D array ----------
+
+    function detectDelimiter(text) {
+        const line = String(text).split(/\r?\n/).filter(l => l.trim() !== '').slice(0, 5)
+        let best = ',', bestScore = 0
+        ;[',', ';', '\t', '|'].forEach(d => {
+            const counts = line.map(l => l.split(d).length - 1)
+            if (!counts.length || !counts[0]) return
+            const same = counts.every(c => c === counts[0])
+            const score = counts[0] * (same ? 2 : 1)
+            if (score > bestScore) { bestScore = score; best = d }
+        })
+        return best
+    }
+    function parseCSV(text, delimiter) {
+        text = String(text === null || text === undefined ? '' : text)
+        if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1)
+        const d = delimiter && delimiter !== 'auto' ? (delimiter === 'TAB' ? '\t' : delimiter) : detectDelimiter(text)
+        const rows = []
+        let row = [], cell = '', q = false, quoted = false, i = 0
+        const pushCell = () => { row.push(quoted ? cell : autoType(cell)); cell = ''; quoted = false }
+        while (i < text.length) {
+            const ch = text[i]
+            if (q) {
+                if (ch === '"') {
+                    if (text[i + 1] === '"') { cell += '"'; i += 2; continue }
+                    q = false; i++; continue
+                }
+                cell += ch; i++; continue
+            }
+            if (ch === '"' && cell.trim() === '') { cell = ''; q = true; quoted = true; i++; continue }
+            if (ch === d) { pushCell(); i++; continue }
+            if (ch === '\r' || ch === '\n') {
+                pushCell(); rows.push(row); row = []
+                if (ch === '\r' && text[i + 1] === '\n') i++
+                i++; continue
+            }
+            cell += ch; i++
+        }
+        if (cell !== '' || quoted || row.length) { pushCell(); rows.push(row) }
+        // quoted cells stay text; blank quoted cells are blank; empty lines are skipped
+        return rows.filter(r => !(r.length === 1 && (r[0] === '' || r[0] === null))).map(r => r.map(v => (v === '' ? null : v)))
+    }
+
+    // ---------- plain-words error help + one-click fixes ----------
+
+    // Keys of a step that refer to columns of the step's input table
+    const REF_KEYS = ['column', 'columns', 'groupBy', 'keep', 'values']
+    /*
+     * Change every reference to column "from" inside a step into "to". Returns how many were changed.
+     * Merge: side 'right' changes the second table's key / column list, otherwise this table's keys.
+     */
+    function replaceColumnRefs(step, from, to, side) {
+        let n = 0
+        const same = v => typeof v === 'string' && v.trim().toLowerCase() === String(from).trim().toLowerCase()
+        const fixKey = (o, k) => {
+            const v = o[k]
+            if (same(v)) { o[k] = to; n++ } else if (Array.isArray(v)) v.forEach((x, i) => { if (same(x)) { v[i] = to; n++ } })
+        }
+        if (!step || typeof step !== 'object') return 0
+        if (step.type === 'merge') {
+            if (side === 'right') { fixKey(step, 'rightKeys'); fixKey(step, 'columns') } else fixKey(step, 'leftKeys')
+            return n
+        }
+        if (step.type === 'rename') { fixKey(step, 'from'); return n }
+        REF_KEYS.forEach(k => fixKey(step, k))
+        ;(step.aggs || []).forEach(a => { if (a) fixKey(a, 'column') })
+        ;(step.rules || []).forEach(r => {
+            if (!r) return
+            fixKey(r, 'column')
+            if (r.valueCol) fixKey(r, 'value')
+            if (r.outputCol) fixKey(r, 'output')
+        })
+        if (step.type === 'conditional' && step.elseCol) fixKey(step, 'elseValue')
+        if (typeof step.formula === 'string') {
+            const esc = String(from).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+            const nv = step.formula.replace(new RegExp('\\[(@?)\\s*' + esc + '\\s*\\]', 'gi'), (m, at) => '[' + at + to + ']')
+            if (nv !== step.formula) { step.formula = nv; n++ }
+        }
+        return n
+    }
+
+    /*
+     * Turn an error into plain words and fixes the editor can apply with one click.
+     *   fixes: { label, kind: 'column', from, to } | { kind: 'source' } | { kind: 'rename', key, value } | { kind: 'form' } | { kind: 'disable' }
+     */
+    function explainError(e, step) {
+        const msg = String(e && e.message ? e.message : e || '')
+        const res = { reason: msg, fixes: [] }
+        let m
+        if ((e && e.code === 'nocolumn') || (m = /column "(.*)" not found|Unknown column \[(.*)\]/.exec(msg))) {
+            const col = e && e.column ? e.column : (m[1] || m[2])
+            const sug = (e && e.suggest) || []
+            res.reason = 'This step uses the column "' + col + '", but the data here has no column with that name. ' +
+                'It was probably renamed, removed by an earlier step, or the source changed.'
+            const side = /second table/.test(msg) ? 'right' : undefined
+            sug.forEach(c => { const f = { label: 'Use "' + c + '"', kind: 'column', from: col, to: c }; if (side) f.side = side; res.fixes.push(f) })
+            res.fixes.push({ label: 'Pick another column', kind: 'form' })
+        } else if ((m = /^(Sheet|Table|Named range|File|Workbook) "(.*)" (not found|cannot be opened|could not be read)/i.exec(msg))) {
+            res.reason = 'The source ' + m[1].toLowerCase() + ' "' + m[2] + '" cannot be found. It was renamed, moved or deleted.'
+            res.fixes.push({ label: 'Choose the source again', kind: 'source' })
+        } else if ((m = /a column named "(.*)" already exists/.exec(msg))) {
+            res.reason = 'The new column name "' + m[1] + '" is already used. Two columns cannot have the same name.'
+            const key = step && step.type === 'rename' ? 'to' : 'name'
+            res.fixes.push({ label: 'Call it "' + m[1] + ' 2"', kind: 'rename', key: key, value: m[1] + ' 2' })
+        } else if (/pick a column|tick at least one|pick the second table|pick at least one|pick matching key|pick a type|type the new name|give the new column a name/i.test(msg)) {
+            res.reason = 'This step is not finished yet: ' + msg.replace(/^[^:]*:\s*/, '') + '.'
+            res.fixes.push({ label: 'Open the step settings', kind: 'form' })
+        } else if (/formula/i.test(msg)) {
+            res.reason = 'The formula has a mistake: ' + msg + '. Check the brackets and quotes, and use [Column Name] for columns.'
+            res.fixes.push({ label: 'Edit the formula', kind: 'form' })
+        } else if (/query .*(loop|itself|circular)/i.test(msg)) {
+            res.reason = 'Queries use each other in a circle, so none of them can finish. ' + msg
+        }
+        if (step) res.fixes.push({ label: 'Turn this step off', kind: 'disable' })
+        return res
+    }
+
     function applyStep(t, s, ctx) {
         if (!s || s.disabled) return t
         switch (s.type) {
@@ -1616,6 +1986,8 @@
             case 'transpose': return stepTranspose(t, s)
             case 'index': return stepIndex(t, s)
             case 'numformat': return stepNumFormat(t, s)
+            case 'errors': return stepErrors(t, s)
+            case 'conditional': return stepConditional(t, s)
         }
         throw err('Unknown step type: ' + s.type)
     }
@@ -1662,7 +2034,9 @@
         STEP_LABELS, JOIN_KINDS, FILTER_OPS, AGGS, ROW_OPS, ROW_OP_LABELS, asCustom, isFormulaStep, stepSummary, newStep, applyStep, runSteps,
         GROUP_OPS, TEXT_OPS, TYPES, EXTRACT_OPS, MATH_OPS, KEEP_MODES, groupAggName, changeTypeFailures,
         NUM_CATS, NUM_CAT_HELP, DATE_FORMATS, TIME_FORMATS, FRACTION_FORMATS, NEGATIVES, numFormatCode, formatSample,
-        textOf, autoType, parseNumberLoose, parseDate, looksDateFormat, serialToISO, roundTo
+        textOf, autoType, parseNumberLoose,
+        colKey, nameSimilarity, closestColumns, matchColumns, appendPlan, suggestJoinKeys, isErrorValue, errorText,
+        profileColumn, profileTable, parseCSV, detectDelimiter, replaceColumnRefs, explainError, parseDate, looksDateFormat, serialToISO, roundTo
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.engine
 })(typeof window !== 'undefined' ? window : globalThis)

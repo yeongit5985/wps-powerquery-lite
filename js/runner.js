@@ -68,6 +68,7 @@
             result.snapshots.push(ctx.resolveSource(query.source))
         } catch (e) {
             result.error = e.message
+            result.errorObj = e
             result.errorStep = -1
             return result
         }
@@ -79,6 +80,7 @@
                 result.snapshots.push(t)
             } catch (e) {
                 result.error = e.message
+                result.errorObj = e
                 result.errorStep = i
                 break
             }
@@ -230,6 +232,28 @@
         return q
     }
 
+    // Copy a query under a new name ("Sales (2)"). The copy is connection only until you load it.
+    function duplicateQuery(wbName, name) {
+        const wb = IO.workbook(wbName)
+        const list = IO.loadQueries(wb)
+        const q = findQuery(list, name)
+        if (!q) throw new Error('Query "' + name + '" not found')
+        let k = 2, nn = q.name + ' (2)'
+        while (findQuery(list, nn)) nn = q.name + ' (' + (++k) + ')'
+        const copy = JSON.parse(JSON.stringify(q))
+        copy.name = nn
+        copy.output = { sheet: IO.cleanSheetName(nn), cell: (q.output && q.output.cell) || 'A1' }
+        copy.loadAs = 'none'
+        copy.loadToSheet = false
+        delete copy.lastOutput; delete copy.lastRefresh; delete copy.rowCount; delete copy.lastError
+        let at = list.indexOf(q)
+        list.forEach((x, i) => { if (String(x.name).toLowerCase().indexOf(q.name.toLowerCase() + ' (') === 0 && i > at) at = i })
+        list.splice(at + 1, 0, copy)
+        IO.saveQueries(wb, list)
+        notifyChanged()
+        return copy
+    }
+
     function renameReferences(list, from, to) {
         list.forEach(q => specsOf(q).forEach(sp => {
             if (sp.type === 'query' && String(sp.name).toLowerCase() === from.toLowerCase()) sp.name = to
@@ -283,7 +307,7 @@
 
     PQ.runner = {
         findQuery, makeContext, specsOf, usesQuery, preview, refreshQuery, validateQuery,
-        listQueries, getQuery, saveQuery, deleteQuery, refresh, refreshAll, notifyChanged, outputSheetName, loadMode, LOAD_KINDS, LOAD_HELP, setLoad
+        listQueries, getQuery, saveQuery, duplicateQuery, deleteQuery, refresh, refreshAll, notifyChanged, outputSheetName, loadMode, LOAD_KINDS, LOAD_HELP, setLoad
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.runner
 })(typeof window !== 'undefined' ? window : globalThis)

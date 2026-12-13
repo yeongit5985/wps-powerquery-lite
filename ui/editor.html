@@ -3,26 +3,28 @@
 <head>
     <meta charset="utf-8">
     <title>Query editor</title>
-    <link rel="stylesheet" href="style.css?v=1.7.0">
-    <link rel="stylesheet" href="editor.css?v=1.7.0">
+    <script>(function(){var t='light';try{var c=localStorage.getItem('pq_theme');t=(c==='light'||c==='dark')?c:((window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light')}catch(e){}document.documentElement.setAttribute('data-theme',t)})()</script>
+    <link rel="stylesheet" href="style.css?v=2.0.0">
+    <link rel="stylesheet" href="editor.css?v=2.0.0">
 </head>
 <body>
     <div class="app">
         <header class="topbar">
-            <div class="field">
-                <div class="ftitle">Query name</div>
-                <input type="text" id="qName" spellcheck="false">
-            </div>
-            <div class="field">
-                <div class="ftitle">Load to</div>
-                <button id="btnLoadTo" class="link loadsum" title="Change how and where the result is loaded"></button>
-            </div>
+            <input type="text" id="qName" spellcheck="false" title="Query name" aria-label="Query name">
+            <span class="muted tb-label">Load to</span>
+            <button id="btnLoadTo" class="link loadsum" title="Change how and where the result is loaded"></button>
             <div class="grow"></div>
-            <div class="row actions">
-                <button id="btnMin" title="Hide this window. Your changes are kept: click &quot;Continue editing&quot; in the Queries panel to come back.">— Minimise</button>
-                <button id="btnCancel">Close</button>
-                <button id="btnSave">Save</button>
-                <button id="btnLoad" class="primary" title="Save the query and load the result (choose Table, PivotTable, Plain range or Connection only)">Load…</button>
+            <span id="saveChip" class="chip-save" title="Shows if this query has changes that are not saved yet"></span>
+            <button id="btnSave" title="Save the query in this workbook (does not write the result)">Save</button>
+            <button id="btnLoad" class="primary" title="Save the query and load the result (choose Table, PivotTable, Plain range or Connection only)">Load…</button>
+            <div class="more-wrap">
+                <button id="btnMore" class="more-btn" title="More: Minimise, Close, Theme">⋯</button>
+                <div id="moreMenu" class="menu hidden">
+                    <button id="btnMin" title="Hide this window. Your changes are kept: click &quot;Continue editing&quot; in the Queries panel to come back.">Minimise</button>
+                    <button id="btnCancel" title="Close this window">Close</button>
+                    <hr>
+                    <button id="btnTheme" title="Light, dark, or same as Windows (key: T)">◐ Theme</button>
+                </div>
             </div>
         </header>
 
@@ -30,33 +32,36 @@
             <aside class="side" id="side">
                 <button id="btnSideOpen" class="side-open" title="Show the steps list">»<span>Steps</span></button>
                 <div class="side-title"><span>Applied steps</span>
+                    <span class="grow"></span>
+                    <button id="btnUndo" class="icon" title="Undo (Ctrl+Z)">↶</button>
+                    <button id="btnRedo" class="icon" title="Redo (Ctrl+Y)">↷</button>
                     <button id="btnSide" class="link" title="Hide the steps list (more room for the preview)">« Hide</button></div>
                 <ol id="steps" class="steps"></ol>
                 <div class="add-wrap">
-                    <button id="btnAdd" class="primary add-btn">+ Add step</button>
+                    <button id="btnAdd" class="add-btn" title="Add a step after the selected step">+ Add step</button>
                     <div id="addMenu" class="add-menu hidden"></div>
                 </div>
-                <div class="side-help muted small">
-                    New steps are added after the selected step. Click a step to see the data at that point.
-                    <div style="margin-top:6px">Power Query Lite <span id="pqVer"></span></div>
+                <div class="side-help muted small" title="New steps are added after the selected step. Click a step to see the data at that point.">
+                    Power Query Lite <span id="pqVer"></span>
                 </div>
             </aside>
 
             <section class="work">
-                <div id="form" class="form"></div>
-                <div id="splitter" class="splitter" title="Drag to change the size of the step settings and the preview. Double-click to reset."></div>
                 <div class="preview">
                     <div class="preview-head">
                         <span id="pvTitle">Preview</span>
                         <span id="pvInfo" class="muted"></span>
                         <span class="grow"></span>
-                        <button id="btnForm" class="link small" title="Hide or show the step settings above the preview"></button>
+                        <button id="btnProfile" class="link small" title="Show or hide the column profile under the headers: blanks, errors, distinct values, min / max">Profile</button>
+                        <button id="btnForm" class="link small" title="Hide or show the step settings on the right"></button>
                     </div>
                     <div id="pvBody" class="preview-body"></div>
                 </div>
+                <div id="splitter" class="splitter" title="Drag to change the width of the step settings. Double-click: big / normal."></div>
+                <div id="form" class="form"></div>
             </section>
         </div>
-        <footer id="status" class="status"></footer>
+        <footer id="status" class="status"><span id="statusText" class="st-text"></span><span id="hint" class="st-hint">Right-click a column for more · Ctrl+Z undo · Ctrl+Y redo · T theme</span></footer>
     </div>
 
     <div id="loadDlg" class="overlay hidden">
@@ -78,10 +83,11 @@
         </div>
     </div>
 
-    <script src="../js/util.js?v=1.7.0"></script>
-    <script src="../js/engine.js?v=1.7.0"></script>
-    <script src="../js/wpsio.js?v=1.7.0"></script>
-    <script src="../js/runner.js?v=1.7.0"></script>
-    <script src="editor.js?v=1.7.0"></script>
+    <script src="../js/util.js?v=2.0.0"></script>
+    <script src="../js/engine.js?v=2.0.0"></script>
+    <script src="../js/wpsio.js?v=2.0.0"></script>
+    <script src="../js/runner.js?v=2.0.0"></script>
+    <script src="shell.js?v=2.0.0"></script>
+    <script src="editor.js?v=2.0.0"></script>
 </body>
 </html>

@@ -61,15 +61,23 @@
         box.appendChild(el('div', 'dt', 'Query editor is minimised'))
         box.appendChild(el('div', 'small', '"' + (d.query.name || 'New query') + '"' + (d.dirty ? ' has unsaved changes.' : '')))
         const acts = el('div', 'row acts')
-        const go = el('button', 'primary', 'Continue editing')
+        const go = el('button', '', 'Continue editing')
         go.id = 'btnResume'
         go.onclick = () => pqOpenEditor(d.originalName || '', null, wbName, true)
         const no = el('button', '', 'Discard')
         no.id = 'btnDiscard'
+        no.title = 'Throw away the minimised editor and its unsaved changes'
         no.onclick = () => {
-            if (d.dirty && !confirm('Discard the unsaved changes to "' + (d.query.name || 'New query') + '"?')) return
+            // no question box: do it, and offer Undo
+            let old = ''
+            try { old = app().PluginStorage.getItem('pq_draft') || '' } catch (e) { old = '' }
             try { app().PluginStorage.setItem('pq_draft', '') } catch (e) { /* ignore */ }
             renderDraft(wbName)
+            if (!old) return
+            PQ.shell.toast('Discarded the draft "' + (d.query.name || 'New query') + '".', '', 'Undo', () => {
+                try { app().PluginStorage.setItem('pq_draft', old) } catch (e) { setStatus('Could not bring the draft back.', 'error'); return }
+                renderDraft(lastWb)
+            })
         }
         acts.appendChild(go); acts.appendChild(no)
         box.appendChild(acts)
@@ -143,7 +151,7 @@
         let queries = []
         try { queries = R.listQueries(wbName) } catch (e) { setStatus(e.message, 'error'); return }
         if (!queries.length) {
-            list.appendChild(el('div', 'empty', 'No queries yet. Click "New query", or select a table on a sheet and click "From selection".'))
+            list.appendChild(el('div', 'empty', 'No queries yet. Click "+ New", or select a table on a sheet and click "From selection".'))
             return
         }
         queries.forEach(q => {
@@ -162,15 +170,28 @@
             b('Refresh', () => run('Refreshing ' + q.name, () => {
                 const r = R.refresh(wbName, q.name)
                 return 'Refreshed "' + q.name + '" (' + r.rowCount + ' rows)'
-            }), 'primary')
+            })).title = 'Run the query again and update the result'
             const ldBtn = b('Load…', () => toggleLoad(card, q, wbName, ldBtn))
             ldBtn.title = 'Choose how to load the result: Table, PivotTable, Plain range or Connection only'
             b('Edit', () => pqOpenEditor(q.name, null, wbName))
             if (q.lastOutput) b('Go to', () => IO.activateSheet(IO.workbook(wbName), q.lastOutput.sheet))
+            b('Copy', () => run('Copying ' + q.name, () => {
+                const c = R.duplicateQuery(wbName, q.name)
+                return 'Copied to "' + c.name + '" (connection only: click Load… to write it to a sheet)'
+            })).title = 'Duplicate this query (same source and steps) to try changes safely'
             b('Delete', () => {
-                if (!confirm('Delete query "' + q.name + '"?\n\nOK = delete the query and clear its output cells.')) return
-                run('Deleting', () => { R.deleteQuery(wbName, q.name, true); return 'Deleted "' + q.name + '"' })
-            }, 'danger')
+                // no question box: delete, and offer Undo (the query definition is saved again; Refresh rebuilds the output)
+                const old = JSON.parse(JSON.stringify(q))
+                run('Deleting', () => {
+                    if (!R.deleteQuery(wbName, q.name, true)) return 'Query "' + q.name + '" was already deleted'
+                    delete old.lastOutput; delete old.lastRefresh; delete old.rowCount; delete old.lastError // the output cells were cleared
+                    PQ.shell.toast('Deleted "' + q.name + '".', '', 'Undo', () => run('Restoring ' + old.name, () => {
+                        R.saveQuery(wbName, old)
+                        return 'Restored "' + old.name + '". Refresh to rebuild the output.'
+                    }))
+                    return 'Deleted "' + q.name + '"'
+                })
+            }, 'danger').title = 'Delete the query and clear its output cells (you can undo)'
             card.appendChild(acts)
             list.appendChild(card)
         })
@@ -196,6 +217,9 @@
         try { wb = pqActiveWorkbookName() } catch (e) { /* ignore */ }
         if (stamp !== lastStamp || wb !== lastWb) { lastStamp = stamp; render() }
     }, 1500)
+
+    PQ.shell.moreMenu(document.getElementById('btnMore'), document.getElementById('moreMenu'))
+    document.getElementById('btnTheme').onclick = () => PQ.shell.cycleTheme()
 
     try { document.getElementById('pqVer').textContent = 'v' + PQ_VERSION } catch (e) { /* ignore */ }
     try { lastStamp = app().PluginStorage.getItem('pq_changed') || '' } catch (e) { /* ignore */ }

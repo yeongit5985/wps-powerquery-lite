@@ -44,13 +44,15 @@
         keeprows: 'First / last N rows, or a range',
         transpose: 'Rows become columns',
         index: 'Add 1, 2, 3… numbering',
-        numformat: 'Number, currency, date, %… (like Format Cells)'
+        numformat: 'Number, currency, date, %… (like Format Cells)',
+        errors: 'Remove or replace #N/A, #VALUE!…',
+        conditional: 'If … then … else (no formula)'
     }
     const MENU_GROUPS = [
         ['Combine tables', ['append', 'merge']],
         ['Table shape', ['groupby', 'pivot', 'unpivot', 'transpose', 'promote', 'demote']],
-        ['Rows', ['filter', 'sort', 'dedupe', 'removeblank', 'keeprows', 'skiptop', 'fill']],
-        ['Columns', ['select', 'removecols', 'rename', 'split', 'combine', 'custom', 'rowcalc', 'index']],
+        ['Rows', ['filter', 'sort', 'dedupe', 'removeblank', 'errors', 'keeprows', 'skiptop', 'fill']],
+        ['Columns', ['select', 'removecols', 'rename', 'split', 'combine', 'conditional', 'custom', 'rowcalc', 'index']],
         ['Change values', ['replace', 'text', 'changetype', 'numformat', 'extract', 'math']]
     ]
 
@@ -118,7 +120,24 @@
     function status(text, kind) {
         const s = document.getElementById('status')
         s.className = 'status' + (kind ? ' ' + kind : '')
-        s.textContent = text || ''
+        document.getElementById('statusText').textContent = text || '' // the key hints on the right stay
+        // a toast too for results and failures; not for "Step 2: …" preview errors, which the steps list and the form already show
+        if (text && (kind === 'ok' || kind === 'error') && !/^(Source|Step \d+): /.test(text)) PQ.shell.toast(text, kind)
+    }
+
+    // Save chip in the top bar: "● Not saved" / "✓ Saved 8:31 PM" (time of the last save in this window).
+    function setSaveChip() {
+        const c = document.getElementById('saveChip')
+        if (!c) return
+        const unsaved = S.dirty || !S.originalName // a new query is not in the workbook until the first save
+        let text = '✓ Saved'
+        if (unsaved) text = '● Not saved'
+        else if (S.savedAt) {
+            const hh = S.savedAt.getHours(), mm = S.savedAt.getMinutes()
+            text += ' ' + (hh % 12 || 12) + ':' + (mm < 10 ? '0' : '') + mm + (hh < 12 ? ' AM' : ' PM')
+        }
+        if (c.textContent !== text) c.textContent = text
+        c.className = 'chip-save' + (unsaved ? ' wait' : '')
     }
 
     // ---------- data the forms need ----------
@@ -146,22 +165,28 @@
         S.pendingFull = S.pendingFull || !!full // a quick text edit must not cancel a pending redraw
         clearTimeout(S.timer)
         S.timer = setTimeout(() => {
+            S.timer = null
             const redraw = S.pendingFull
             S.pendingFull = false
+            recordHistory()
             recompute()
             if (redraw) renderForm()
         }, full ? 0 : 450)
+        setSaveChip()
     }
 
     // ---------- source picker (used by Source, Append and Merge) ----------
 
     function sourcePicker(spec, onChange) {
         const w = h('span', { class: 'srcpick' })
-        const types = [['range', 'Sheet / range'], ['table', 'Table'], ['name', 'Named range'], ['query', 'Another query']]
+        const types = [['range', 'Sheet / range'], ['table', 'Table'], ['name', 'Named range'], ['query', 'Another query'],
+            ['csv', 'CSV / text file'], ['file', 'Other workbook (.xlsx / .et)']]
         w.appendChild(selectEl(types, spec.type, v => {
             Object.keys(spec).forEach(k => delete spec[k])
             spec.type = v
             if (v === 'range') { spec.sheet = IO.listSheets(wb())[0] || ''; spec.address = '' }
+            else if (v === 'csv') { spec.path = ''; spec.delimiter = 'auto' }
+            else if (v === 'file') spec.path = ''
             else spec.name = ''
             onChange(true)
         }))
@@ -192,8 +217,74 @@
             const ok = S.queries.filter(q => !R.usesQuery(q, S.query.name) && !(orig && R.usesQuery(q, S.originalName)) &&
                 String(q.name).toLowerCase() !== me).map(q => q.name)
             w.appendChild(selectEl(ok, spec.name, v => { spec.name = v; onChange(true) }, '(pick a query)'))
+        } else if (spec.type === 'csv' || spec.type === 'file') {
+            add(w, filePart(spec, onChange))
         }
         return w
+    }
+
+    // ---------- files: CSV and other workbooks ----------
+
+    function fileItems(path) {
+        S.fileItems = S.fileItems || {}
+        if (!S.fileItems[path]) {
+            try { S.fileItems[path] = IO.listFileItems(path) } catch (e) { return { error: e.message } } // errors are not kept: try again next time
+        }
+        return S.fileItems[path]
+    }
+
+    function filePart(spec, onChange) {
+        const kind = spec.type === 'csv' ? 'csv' : 'book'
+        const out = []
+        const pathBox = h('input', { type: 'text', class: 'w-path', value: spec.path || '', spellcheck: 'false',
+            placeholder: kind === 'csv' ? 'C:\\data\\items.csv' : 'C:\\data\\BQ.xlsx',
+            title: 'Full path of the file (tip: Shift + right-click the file in Explorer > Copy as path), then press Enter. Or click Browse…' })
+        pathBox.addEventListener('change', () => { // on Enter / leaving the box, not on every key
+            const v = pathBox.value.trim().replace(/^"|"$/g, '')
+            if (v === spec.path) return
+            spec.path = v
+            if (kind === 'book') { delete spec.item; if (S.fileItems) delete S.fileItems[v] }
+            onChange(true)
+        })
+        out.push(pathBox)
+        out.push(h('button', {
+            text: 'Browse…', title: 'Choose the file',
+            onclick: () => {
+                const p = IO.pickFile(kind)
+                if (!p) { status('No file chosen. You can also paste the full path of the file into the box.'); return }
+                spec.path = p
+                if (kind === 'book') { delete spec.item; if (S.fileItems) delete S.fileItems[p] }
+                onChange(true)
+            }
+        }))
+        if (kind === 'csv') {
+            out.push(selectEl([['auto', 'Auto-detect'], [',', 'Comma ,'], [';', 'Semicolon ;'], ['TAB', 'Tab'], ['|', 'Pipe |']],
+                spec.delimiter || 'auto', v => { spec.delimiter = v; onChange(true) }))
+        } else if (spec.path) {
+            const items = fileItems(spec.path)
+            if (items.error) out.push(h('span', { class: 'err small', text: items.error }))
+            else {
+                if (!spec.item) spec.item = { type: 'range', sheet: items.sheets[0] || '', address: '' }
+                const it = spec.item
+                const choices = items.sheets.map(n => ['range|' + n, 'Sheet: ' + n])
+                    .concat(items.tables.map(n => ['table|' + n, 'Table: ' + n]))
+                    .concat(items.names.map(n => ['name|' + n, 'Name: ' + n]))
+                const cur = it.type === 'table' || it.type === 'name' ? it.type + '|' + (it.name || '') : 'range|' + (it.sheet || '')
+                out.push(selectEl(choices, cur, v => {
+                    const k = v.indexOf('|'), ty = v.slice(0, k), nm = v.slice(k + 1)
+                    spec.item = ty === 'range' ? { type: 'range', sheet: nm, address: '' } : { type: ty, name: nm }
+                    onChange(true)
+                }))
+                if (it.type !== 'table' && it.type !== 'name') {
+                    out.push(textEl(it.address, v => { it.address = v.trim(); onChange(false) },
+                        { class: 'w-cell', placeholder: 'All data', title: 'Range like A1:F200. Leave empty to use all used cells of the sheet.' }))
+                }
+            }
+        }
+        out.push(h('div', { class: 'help', text: kind === 'csv' ?
+            'The file is read again on every Refresh. Numbers become numbers; codes like 007 stay text (if this WPS cannot read files directly, WPS opens the CSV itself and may change such codes).' :
+            'The workbook is opened read-only in the background, read, and closed again on every Refresh.' }))
+        return out
     }
 
     // ---------- column check list (choose / dedupe / unpivot / group by / merge columns) ----------
@@ -250,10 +341,13 @@
             groupby: formGroupBy, replace: formReplace, fill: formFill, split: formSplit, combine: formCombine,
             text: formText, changetype: formChangeType, extract: formExtract, math: formMath,
             removecols: formRemoveCols, removeblank: formRemoveBlank, keeprows: formKeepRows,
-            transpose: formTranspose, index: formIndex, numformat: formNumFormat
+            transpose: formTranspose, index: formIndex, numformat: formNumFormat,
+            errors: formErrors, conditional: formConditional
         }[step.type]
+        if (step.disabled) f.appendChild(h('div', { class: 'msg warn' }, 'This step is turned off, so it changes nothing. ',
+            h('button', { class: 'link', text: 'Turn it on', onclick: () => { step.disabled = false; changed(true) } })))
         if (fn) f.appendChild(fn(step))
-        if (S.res && S.res.errorStep === S.sel - 1) f.appendChild(h('div', { class: 'msg error', text: S.res.error }))
+        if (S.res && S.res.errorStep === S.sel - 1) f.appendChild(errorHelp(S.sel - 1, true))
         else if (S.res && S.res.errorStep !== null && S.res.errorStep < S.sel - 1) {
             f.appendChild(h('div', { class: 'msg warn', text: 'An earlier step has an error, so this step cannot run yet.' }))
         }
@@ -267,7 +361,7 @@
             frow('Get data from', sourcePicker(q.source, full => changed(full))),
             h('div', { class: 'help' }, 'Tip: “Another query” lets you build on the result of a saved query (for example a cleaned table you reuse).')
         )
-        if (S.res && S.res.errorStep === -1) wrap.appendChild(h('div', { class: 'msg error', text: S.res.error }))
+        if (S.res && S.res.errorStep === -1) wrap.appendChild(errorHelp(-1, true))
         return wrap
     }
 
@@ -277,7 +371,7 @@
             list.appendChild(h('div', { class: 'frow' },
                 h('span', { class: 'muted', text: (i + 1) + '.' }),
                 sourcePicker(sp, full => changed(full)),
-                h('button', { class: 'icon danger', text: '✕', title: 'Remove', onclick: () => { s.sources.splice(i, 1); changed(true) } })))
+                h('button', { class: 'icon danger', text: '✕', title: 'Remove', onclick: () => { s.sources.splice(i, 1); if (s.maps) s.maps.splice(i, 1); changed(true) } })))
         })
         list.appendChild(h('button', {
             text: '+ Add a table', onclick: () => {
@@ -287,12 +381,54 @@
         }))
         const tagOn = !!s.sourceColumn
         return h('div', null,
-            h('p', { class: 'intro', text: 'Adds the rows of other tables under the current rows. Columns are matched by header name; a column that is missing in one table is left blank.' }),
+            h('p', { class: 'intro', text: 'Adds the rows of other tables under the current rows. The tables may have different columns or column names: check "Column matching" below and change any line. A column that is missing in one table is left blank.' }),
             frowTop('Tables to add', list),
+            frow('Match columns', selectEl(MATCH_BY, s.matchBy || 'name', v => { s.matchBy = v; changed(true) })),
+            frowTop('Column matching', appendMatching(s)),
             frow('Source column',
                 checkEl('Add a column showing which table each row came from', tagOn, v => { s.sourceColumn = v ? 'Source' : ''; changed(true) }),
                 tagOn ? textEl(s.sourceColumn, v => { s.sourceColumn = v; changed(false) }, { placeholder: 'Column name' }) : null)
         )
+    }
+
+    const MATCH_BY = [['smart', 'Smart: same or similar names (Qty = QTY = Quantity)'], ['name', 'Same names only'],
+        ['position', 'By position (1st column with 1st column…)']]
+    const HOW = { same: 'same name', similar: 'similar name', position: 'same position', hand: 'your choice', new: 'new column', skip: 'left out' }
+    const SKIP = '__skip__'
+
+    // One table per added source: its columns and where each one goes. Change a line to fix it by hand.
+    function appendMatching(s) {
+        const base = columnsBefore().slice() // grows like the result: new columns of a table can take rows of the next one
+        const box = h('div', { class: 'matching' })
+        ;(s.sources || []).forEach((sp, i) => {
+            const r = tryResolve(sp)
+            if (!r.table) return
+            const fixes = (s.maps && s.maps[i]) || []
+            const plan = E.appendPlan(base, r.table.columns, s.matchBy || 'name', fixes)
+            const setFix = (from, v) => {
+                s.maps = s.maps || []
+                while (s.maps.length <= i) s.maps.push([])
+                const arr = (s.maps[i] || []).filter(f => E.findColumn([f.from], from) < 0)
+                arr.push(v === SKIP ? { from: from, skip: true } : { from: from, to: v })
+                s.maps[i] = arr
+                changed(true)
+            }
+            const tbl = h('table', { class: 'keys match' })
+            tbl.appendChild(h('tr', null, h('td', { class: 'muted small', text: 'Column in ' + E.sourceShortName(sp) }), h('td'),
+                h('td', { class: 'muted small', text: 'Goes into' }), h('td')))
+            const choices = [['', '(add as a new column)'], [SKIP, '(leave it out)']].concat(base.map(c => [c, c]))
+            plan.forEach(p => { if (p.how !== 'skip' && E.findColumn(base, p.to === null ? p.from : p.to) < 0) base.push(p.to === null ? p.from : p.to) })
+            plan.forEach(p => {
+                const cur = p.how === 'skip' ? SKIP : (p.to === null ? '' : p.to)
+                tbl.appendChild(h('tr', { class: 'how-' + p.how }, h('td', { text: p.from, title: p.from }), h('td', { text: '→' }),
+                    h('td', null, selectEl(choices, cur, v => setFix(p.from, v))),
+                    h('td', null, h('span', { class: 'badge b-' + p.how, text: HOW[p.how] || p.how }))))
+            })
+            box.appendChild(tbl)
+            if (fixes.length) box.appendChild(h('button', { class: 'link small', text: 'Undo my changes for ' + E.sourceShortName(sp), onclick: () => { s.maps[i] = []; changed(true) } }))
+        })
+        if (!box.childNodes.length) box.appendChild(h('span', { class: 'muted', text: 'Pick a table to add first.' }))
+        return box
     }
 
     function formMerge(s) {
@@ -300,6 +436,15 @@
         const leftCols = columnsBefore()
         const r = tryResolve(s.source)
         const rightCols = r.table ? r.table.columns : []
+        // first time: guess the key columns (names may differ: "Item No" = "item_no")
+        // (only right after the step was added or the second table changed, so Undo is not undone again)
+        if (S.guessKeys === s && rightCols.length && leftCols.length) {
+            S.guessKeys = null
+            if (!(s.leftKeys || []).some(Boolean) && !(s.rightKeys || []).some(Boolean)) {
+                const g = E.suggestJoinKeys(leftCols, rightCols)
+                if (g) { s.leftKeys = [g.left]; s.rightKeys = [g.right]; S.autoKeys = s; setTimeout(() => changed(true), 0) }
+            }
+        }
         const keys = h('table', { class: 'keys' })
         keys.appendChild(h('tr', null, h('td', { class: 'muted small', text: 'This table' }), h('td'), h('td', { class: 'muted small', text: 'Second table' })))
         const n = Math.max((s.leftKeys || []).length, (s.rightKeys || []).length, 1)
@@ -308,7 +453,10 @@
                 h('td', null, selectEl(leftCols, s.leftKeys[i] || '', v => {
                     s.leftKeys[i] = v
                     // helpful default: same name on the right
-                    if (!s.rightKeys[i] && E.findColumn(rightCols, v) >= 0) s.rightKeys[i] = rightCols[E.findColumn(rightCols, v)]
+                    if (!s.rightKeys[i]) {
+                        const m = E.matchColumns(rightCols, [v], 'smart')[0]
+                        if (m.to !== null) s.rightKeys[i] = m.to
+                    }
                     changed(true)
                 }, '(column)')),
                 h('td', { text: '=' }),
@@ -327,7 +475,15 @@
         }
         return h('div', null,
             h('p', { class: 'intro', text: 'Joins another table to this one, matching rows by key columns (like VLOOKUP, but it can bring many columns and use several keys).' }),
-            frow('Second table', sourcePicker(s.source, full => { s.columns = null; changed(full) })),
+            frow('Second table', sourcePicker(s.source, full => {
+                s.columns = null
+                if (full) { // another table: its key columns are picked again (and guessed again when we guessed them)
+                    s.rightKeys = (s.rightKeys || []).map(() => '')
+                    if (S.autoKeys === s) s.leftKeys = (s.leftKeys || []).map(() => '')
+                    S.guessKeys = s
+                }
+                changed(full)
+            })),
             r.error ? h('div', { class: 'msg error', text: r.error }) : null,
             frow('Join kind', selectEl(Object.keys(E.JOIN_KINDS).map(k => [k, E.JOIN_KINDS[k]]), s.kind, v => { s.kind = v; changed(true) })),
             frowTop('Match rows where', keyBox),
@@ -576,9 +732,34 @@
                 h('div', { class: 'help', text: 'Tick none to get one total row for the whole table.' }))),
             frowTop('New columns', h('div', null, tbl,
                 h('button', { class: 'link', text: '+ Add another summary', onclick: () => { s.aggs.push({ name: '', op: 'sum', column: '' }); changed(true) } }))),
+            frowTop('Many at once', groupMany(s, cols)),
             frowTop('Also keep', h('div', null,
                 checkList(cols.filter(c => (s.groupBy || []).indexOf(c) < 0), s.keep || [], next => { s.keep = next; changed(true) }),
                 h('div', { class: 'help', text: 'These columns stay, with the value from the first row of each group (blank cells are skipped). They keep their place in the table; the summaries come at the end.' }))))
+    }
+
+    // Same math for many columns in one go: tick Qty, Amount… pick Sum, click Add.
+    function groupMany(s, cols) {
+        const qa = S.quickAgg || (S.quickAgg = { op: 'sum', cols: [] })
+        const nums = numericCols().filter(c => (s.groupBy || []).indexOf(c) < 0)
+        const list = (nums.length ? nums : cols).filter(c => (s.groupBy || []).indexOf(c) < 0)
+        qa.cols = qa.cols.filter(c => list.indexOf(c) >= 0)
+        return h('div', { class: 'box' },
+            h('div', { class: 'row' }, selectEl(opts(E.GROUP_OPS).filter(o => o[0] !== 'rows'), qa.op, v => { qa.op = v }),
+                h('span', { class: 'muted', text: 'of each ticked column' + (nums.length ? ' (number columns)' : '') + ':' })),
+            checkList(list, qa.cols, next => { qa.cols = next; renderForm() }),
+            h('button', {
+                text: 'Add ' + qa.cols.length + ' summar' + (qa.cols.length === 1 ? 'y' : 'ies'), disabled: !qa.cols.length,
+                onclick: () => {
+                    s.aggs = (s.aggs || []).filter(a => a.op === 'rows' || !E.isBlank(a.column))
+                    qa.cols.forEach(c => {
+                        if (!s.aggs.some(a => a.op === qa.op && a.column === c)) s.aggs.push({ name: '', op: qa.op, column: c })
+                    })
+                    if (!s.aggs.length) s.aggs.push({ name: '', op: 'sum', column: '' })
+                    qa.cols = []
+                    changed(true)
+                }
+            }))
     }
 
     function formReplace(s) {
@@ -783,6 +964,55 @@
                     h('div', { class: 'help' }, 'Format code: ', codeBox))))
     }
 
+    function formErrors(s) {
+        const cols = columnsBefore(), t = inputTable()
+        let count = 0
+        if (t) {
+            const idx = (s.columns || []).length ? s.columns.map(c => E.findColumn(t.columns, c)).filter(i => i >= 0) : t.columns.map((c, i) => i)
+            t.rows.forEach(r => { if (idx.some(i => E.isErrorValue(r[i]))) count++ })
+        }
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Finds cells with errors such as #N/A, #VALUE!, #DIV/0! or #REF! (from formulas in the source, or from a Custom column step). Remove the rows that have them, or put a value in their place.' }),
+            frow('Do this', selectEl([['remove', 'Remove rows that have an error'], ['replace', 'Replace errors with a value']], s.mode || 'remove', v => { s.mode = v; changed(true) })),
+            s.mode === 'replace' ? frow('New value', textEl(s.value, v => { s.value = v; changed(false) }, { placeholder: 'empty = blank cell; or 0, or any text' })) : null,
+            frowTop('Look in', h('div', null, checkList(cols, s.columns || [], next => { s.columns = next; changed(true) }),
+                h('div', { class: 'help', text: 'Tick none to look in every column.' }))),
+            h('div', { class: count ? 'msg warn' : 'msg ok', text: count ? count + ' row(s) have an error before this step.' : 'No errors in the data before this step.' }))
+    }
+
+    // value box, or a column picker when "column" is chosen (If / then column)
+    function valueOrColumn(o, key, flagKey, cols, placeholder) {
+        return h('span', { class: 'row voc' },
+            selectEl([['v', 'value'], ['c', 'column']], o[flagKey] ? 'c' : 'v', v => { o[flagKey] = v === 'c'; o[key] = ''; changed(true) }),
+            o[flagKey] ? selectEl(cols, o[key] || '', v => { o[key] = v; changed(true) }, '(column)') :
+                textEl(o[key], v => { o[key] = v; changed(false) }, { placeholder: placeholder || 'value' }))
+    }
+
+    function formConditional(s) {
+        const cols = columnsBefore()
+        const newRule = () => ({ column: '', op: 'eq', value: '', valueCol: false, output: '', outputCol: false })
+        if (!Array.isArray(s.rules) || !s.rules.length) s.rules = [newRule()]
+        const box = h('div', { class: 'rules' })
+        s.rules.forEach((r, i) => {
+            const noValue = r.op === 'blank' || r.op === 'notblank'
+            box.appendChild(h('div', { class: 'rule' },
+                h('div', { class: 'row' }, h('b', { class: 'kw', text: i === 0 ? 'If' : 'Else if' }),
+                    selectEl(cols, r.column || '', v => { r.column = v; changed(true) }, '(column)'),
+                    selectEl(opts(E.FILTER_OPS), r.op || 'eq', v => { r.op = v; changed(true) }),
+                    noValue ? null : valueOrColumn(r, 'value', 'valueCol', cols)),
+                h('div', { class: 'row' }, h('b', { class: 'kw', text: 'Then' }), valueOrColumn(r, 'output', 'outputCol', cols, 'result'),
+                    h('span', { class: 'grow' }),
+                    i > 0 ? h('button', { class: 'icon', text: '↑', title: 'Check this rule earlier', onclick: () => { s.rules.splice(i - 1, 0, s.rules.splice(i, 1)[0]); changed(true) } }) : null,
+                    s.rules.length > 1 ? h('button', { class: 'icon danger', text: '✕', title: 'Remove this rule', onclick: () => { s.rules.splice(i, 1); changed(true) } }) : null)))
+        })
+        return h('div', null,
+            h('p', { class: 'intro', text: 'Adds a new column whose value depends on rules. The rules are checked from the top; the first one that matches gives the value. No formula needed. Example: If Section contains "Tower" then "T", else if Qty > 100 then "Big", else "Other".' }),
+            frow('New column name', textEl(s.name, v => { s.name = v; changed(false) })),
+            frowTop('Rules', h('div', null, box, h('button', { class: 'link', text: '+ Add "Else if"', onclick: () => { s.rules.push(newRule()); changed(true) } }))),
+            h('div', { class: 'frow else-row' }, h('div', { class: 'k', text: 'Else' }), valueOrColumn(s, 'elseValue', 'elseCol', cols, 'empty = blank')),
+            h('div', { class: 'help', text: 'Numbers you type become numbers. Text compare ignores upper / lower case. For dates, type them like 2024-12-31.' }))
+    }
+
     function formIndex(s) {
         return h('div', null,
             h('p', { class: 'intro', text: 'Adds a column with numbers 1, 2, 3, … (row numbers).' }),
@@ -798,8 +1028,8 @@
         const ol = document.getElementById('steps')
         ol.innerHTML = ''
         const res = S.res || {}
-        const item = (i, label, sum, bad, skipped) => {
-            const li = h('li', { class: (S.sel === i ? 'sel' : '') + (bad ? ' bad' : '') + (skipped ? ' skipped' : '') },
+        const item = (i, label, sum, bad, skipped, off) => {
+            const li = h('li', { class: (S.sel === i ? 'sel' : '') + (bad ? ' bad' : '') + (skipped ? ' skipped' : '') + (off ? ' off' : '') },
                 h('span', { class: 'num', text: i === 0 ? '•' : String(i) }),
                 h('div', { class: 'txt' }, h('div', { class: 'lbl', text: label }), h('div', { class: 'sum', text: sum, title: sum })))
             li.addEventListener('click', () => { S.sel = i; renderSteps(); renderForm(); renderPreview() })
@@ -807,9 +1037,11 @@
         }
         ol.appendChild(item(0, 'Source', E.sourceLabel(S.query.source), res.errorStep === -1, false))
         S.query.steps.forEach((s, k) => {
-            const li = item(k + 1, E.STEP_LABELS[s.type] || s.type, E.stepSummary(s), res.errorStep === k,
-                res.errorStep !== null && res.errorStep !== undefined && res.errorStep < k)
+            const li = item(k + 1, E.STEP_LABELS[s.type] || s.type, (s.disabled ? '(off) ' : '') + E.stepSummary(s), res.errorStep === k,
+                res.errorStep !== null && res.errorStep !== undefined && res.errorStep < k, !!s.disabled)
             const tools = h('div', { class: 'tools' },
+                h('button', { text: s.disabled ? '○' : '●', title: s.disabled ? 'Turn this step on' : 'Turn this step off (keep it, but skip it)',
+                    onclick: ev => { ev.stopPropagation(); s.disabled = !s.disabled; if (!s.disabled) delete s.disabled; changed(true) } }),
                 h('button', { text: '↑', title: 'Move up', disabled: k === 0, onclick: ev => { ev.stopPropagation(); move(k, -1) } }),
                 h('button', { text: '↓', title: 'Move down', disabled: k === S.query.steps.length - 1, onclick: ev => { ev.stopPropagation(); move(k, 1) } }),
                 h('button', { text: '✕', title: 'Delete step', class: 'danger', onclick: ev => { ev.stopPropagation(); removeStep(k) } }))
@@ -829,19 +1061,23 @@
     }
 
     function removeStep(k) {
-        S.query.steps.splice(k, 1)
+        const gone = S.query.steps.splice(k, 1)[0]
         if (S.sel > k) S.sel = Math.max(0, S.sel - 1)
         changed(true)
+        PQ.shell.toast('Deleted step "' + (E.STEP_LABELS[gone.type] || gone.type) + '"', '', 'Undo', () => undo())
     }
 
-    function addStep(type) {
+    function addStep(type, props) {
         const step = E.newStep(type)
+        if (props) Object.keys(props).forEach(k => { step[k] = props[k] })
         const cols = (S.res && S.res.snapshots[S.sel]) ? S.res.snapshots[S.sel].columns : []
         if (type === 'custom') step.name = E.uniqueName(cols, 'Custom')
         if (type === 'extract') step.name = E.uniqueName(cols, 'Extracted')
         if (type === 'index') step.name = E.uniqueName(cols, 'Index')
         if (type === 'combine') step.name = E.uniqueName(cols, 'Merged')
-        if (type === 'append') step.sources.push({ type: 'range', sheet: '', address: '' })
+        if (type === 'append' && !step.sources.length) step.sources.push({ type: 'range', sheet: '', address: '' })
+        if (type === 'conditional') step.name = E.uniqueName(cols, step.name || 'Result')
+        if (type === 'merge') S.guessKeys = step
         const at = S.sel // insert after the selected item
         S.query.steps.splice(at, 0, step)
         S.sel = at + 1
@@ -887,7 +1123,10 @@
                 g.head.classList.toggle('open', q ? any : isOpen(gi))
                 g.head.classList.toggle('hidden', !!q && !any)
             })
+            tpl.classList.toggle('hidden', !!q) // templates show when not searching
         }
+        const tpl = h('div', { class: 'tpl' })
+        m.appendChild(tpl)
         search.addEventListener('input', show)
         search.addEventListener('keydown', ev => {
             if (ev.key === 'Escape') { m.classList.add('hidden'); return }
@@ -898,10 +1137,226 @@
         show()
         document.getElementById('btnAdd').onclick = ev => {
             ev.stopPropagation()
+            closeColMenu()
             m.classList.toggle('hidden')
-            if (!m.classList.contains('hidden')) { search.value = ''; show(); try { search.focus() } catch (e) { /* ignore */ } }
+            if (!m.classList.contains('hidden')) { search.value = ''; show(); renderTemplates(tpl); try { search.focus() } catch (e) { /* ignore */ } }
         }
         document.addEventListener('click', ev => { if (!m.contains(ev.target)) m.classList.add('hidden') })
+    }
+
+    // ---------- step templates (saved on this computer) ----------
+
+    const TPL_KEY = 'pq_templates'
+    const BUILTIN_TEMPLATES = [
+        { name: 'Tidy table', builtin: true, steps: [{ type: 'removeblank', columns: [] }, { type: 'errors', columns: [], mode: 'replace', value: '' }] }
+    ]
+    function savedTemplates() {
+        try { return JSON.parse(window.localStorage.getItem(TPL_KEY) || '[]') || [] } catch (e) { return [] }
+    }
+    function storeTemplates(list) {
+        try { window.localStorage.setItem(TPL_KEY, JSON.stringify(list)); return true } catch (e) { return false }
+    }
+    function useTemplate(t) {
+        const steps = JSON.parse(JSON.stringify(t.steps || []))
+        if (!steps.length) return
+        S.query.steps.splice.apply(S.query.steps, [S.sel, 0].concat(steps))
+        S.sel = S.sel + steps.length
+        document.getElementById('addMenu').classList.add('hidden')
+        changed(true)
+        status('Added ' + steps.length + ' step(s) from template "' + t.name + '". Steps with a red mark need a column picked: click them.', 'ok')
+    }
+    function renderTemplates(box) {
+        box.innerHTML = ''
+        const mine = savedTemplates()
+        box.appendChild(h('div', { class: 'mg static', text: 'Templates' }))
+        BUILTIN_TEMPLATES.concat(mine).forEach((t, i) => {
+            const row = h('div', { class: 'tpl-row' },
+                h('button', { class: 'mi', title: (t.steps || []).map(x => E.STEP_LABELS[x.type] || x.type).join(' → '), onclick: () => useTemplate(t) },
+                    t.name, h('span', { class: 'd', text: (t.steps || []).length + ' step(s)' + (t.builtin ? ' · built in' : '') })))
+            if (!t.builtin) row.appendChild(h('button', {
+                class: 'icon danger', text: '✕', title: 'Delete this template',
+                onclick: ev => {
+                    ev.stopPropagation()
+                    const list = savedTemplates()
+                    const gone = list.splice(i - BUILTIN_TEMPLATES.length, 1)[0]
+                    storeTemplates(list)
+                    renderTemplates(box)
+                    PQ.shell.toast('Deleted template "' + gone.name + '"', '', 'Undo', () => { const l = savedTemplates(); l.push(gone); storeTemplates(l) })
+                }
+            }))
+            box.appendChild(row)
+        })
+        const n = S.query.steps.length
+        const name = h('input', { type: 'text', class: 'tpl-name', placeholder: 'Template name', spellcheck: 'false', value: S.query.name + ' steps' })
+        const saveT = () => {
+            const nm = name.value.trim()
+            if (!nm) { name.focus(); return }
+            const list = savedTemplates().filter(t => t.name.toLowerCase() !== nm.toLowerCase())
+            list.push({ name: nm, steps: JSON.parse(JSON.stringify(S.query.steps)), saved: new Date().toISOString() })
+            if (!storeTemplates(list)) { status('Could not save the template on this computer.', 'error'); return }
+            renderTemplates(box)
+            status('Saved template "' + nm + '" (' + n + ' steps). Use it from "+ Add step" in any query.', 'ok')
+        }
+        name.addEventListener('keydown', ev => { if (ev.key === 'Enter') saveT() })
+        name.addEventListener('click', ev => ev.stopPropagation())
+        box.appendChild(h('div', { class: 'row tpl-save' }, name,
+            h('button', { text: 'Save my ' + n + ' steps', disabled: !n, title: 'Keep all steps of this query as a template, to add them to other queries', onclick: ev => { ev.stopPropagation(); saveT() } })))
+    }
+
+    // ---------- undo / redo (Ctrl+Z / Ctrl+Y) ----------
+
+    function snapshot() { return JSON.stringify({ source: S.query.source, steps: S.query.steps }) } // not the name: it is saved separately
+    function recordHistory() {
+        const j = snapshot()
+        if (S.hist[S.hpos] && S.hist[S.hpos].q === j) { S.hist[S.hpos].sel = S.sel; return }
+        S.hist = S.hist.slice(0, S.hpos + 1)
+        S.hist.push({ q: j, sel: S.sel })
+        if (S.hist.length > 200) S.hist.shift()
+        S.hpos = S.hist.length - 1
+        updateUndoButtons()
+    }
+    function flushPending() {
+        if (S.timer) {
+            clearTimeout(S.timer)
+            S.timer = null
+            S.pendingFull = false
+            recordHistory()
+        }
+    }
+    function goHistory(d) {
+        flushPending()
+        const k = S.hpos + d
+        if (k < 0 || k >= S.hist.length) { status(d < 0 ? 'Nothing to undo.' : 'Nothing to redo.'); return }
+        const sel = d < 0 ? S.hist[S.hpos].sel : S.hist[k].sel
+        S.hpos = k
+        const q = JSON.parse(S.hist[k].q)
+        S.query.source = q.source
+        S.query.steps = q.steps
+        S.sel = Math.min(sel || 0, S.query.steps.length)
+        S.dirty = true
+        recompute()
+        renderForm()
+        setSaveChip()
+        updateUndoButtons()
+        status(d < 0 ? 'Undone. Ctrl+Y to redo.' : 'Redone.')
+    }
+    function undo() { goHistory(-1) }
+    function redo() { goHistory(1) }
+    function updateUndoButtons() {
+        const u = document.getElementById('btnUndo'), r = document.getElementById('btnRedo')
+        if (u) u.disabled = S.hpos <= 0 && !S.timer
+        if (r) r.disabled = S.hpos >= S.hist.length - 1
+    }
+    function bindUndo() {
+        S.hist = []
+        S.hpos = -1
+        recordHistory()
+        const u = document.getElementById('btnUndo'), r = document.getElementById('btnRedo')
+        if (u) u.onclick = undo
+        if (r) r.onclick = redo
+        updateUndoButtons()
+        document.addEventListener('keydown', ev => {
+            if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return
+            const k = String(ev.key).toLowerCase()
+            const tg = ev.target && ev.target.tagName
+            // inside a box the box's own undo works first; not while the Load window is open
+            if ((tg === 'INPUT' && ev.target.type !== 'checkbox' && ev.target.type !== 'radio') || tg === 'TEXTAREA' || tg === 'SELECT') return
+            const dlg = document.getElementById('loadDlg')
+            if (dlg && !dlg.classList.contains('hidden')) return
+            if (k === 'z' && !ev.shiftKey) { ev.preventDefault(); undo() }
+            else if (k === 'y' || (k === 'z' && ev.shiftKey)) { ev.preventDefault(); redo() }
+        })
+    }
+
+    // ---------- plain-words error help with one-click fixes ----------
+
+    // stepIndex: -1 = source. inForm: shown inside the step settings (so "open settings" fixes are not needed)
+    function errorHelp(stepIndex, inForm) {
+        const step = stepIndex >= 0 ? S.query.steps[stepIndex] : null
+        const help = E.explainError(S.res.errorObj || S.res.error, step)
+        const where = stepIndex < 0 ? 'Source' : 'Step ' + (stepIndex + 1) + ' (' + (E.STEP_LABELS[step.type] || step.type) + ')'
+        const box = h('div', { class: 'msg error errhelp' },
+            h('div', { class: 'why' }, h('b', { text: where + ': ' }), help.reason),
+            h('div', { class: 'tech small', text: 'Message: ' + S.res.error }))
+        const fixes = help.fixes.filter(f => !(inForm && (f.kind === 'form' || (f.kind === 'source' && (stepIndex < 0 || step.type === 'append' || step.type === 'merge')))))
+        if (fixes.length) {
+            box.appendChild(h('div', { class: 'row fixes' }, h('span', { class: 'small', text: 'Fix:' }),
+                fixes.map(f => h('button', { class: f.kind === 'column' || f.kind === 'rename' ? 'fix main' : 'fix', text: f.label, onclick: () => applyFix(f, stepIndex) }))))
+        }
+        return box
+    }
+    function applyFix(f, stepIndex) {
+        const step = stepIndex >= 0 ? S.query.steps[stepIndex] : null
+        S.sel = stepIndex + 1
+        if (f.kind === 'column' && step) {
+            const n = E.replaceColumnRefs(step, f.from, f.to, f.side)
+            status('Changed ' + n + ' place(s) from "' + f.from + '" to "' + f.to + '". Ctrl+Z to undo.', 'ok')
+        } else if (f.kind === 'rename' && step) step[f.key] = f.value
+        else if (f.kind === 'disable' && step) step.disabled = true
+        else if (f.kind === 'source' || f.kind === 'form') {
+            setForm(false)
+            renderSteps()
+            renderForm()
+            renderPreview()
+            try { const x = document.querySelector('#form select, #form input'); if (x) x.focus() } catch (e) { /* ignore */ }
+            return
+        }
+        changed(true)
+    }
+
+    // ---------- column menu (right-click a column header, or its ▾) ----------
+
+    function closeColMenu() { const m = document.getElementById('colMenu'); if (m) m.remove() }
+    function colMenu(col, x, y, cellValue) {
+        closeColMenu()
+        document.getElementById('addMenu').classList.add('hidden')
+        const go = (type, props) => { closeColMenu(); addStep(type, props) }
+        const prev = S.sel > 0 ? S.query.steps[S.sel - 1] : null
+        const items = [
+            ['Sort A → Z', () => go('sort', { column: col, desc: false })],
+            ['Sort Z → A', () => go('sort', { column: col, desc: true })],
+            ['Filter…', () => go('filter', { column: col, op: 'eq', value: '' }, true)]
+        ]
+        if (cellValue !== undefined) {
+            const v = E.isBlank(cellValue) ? '' : String(cellValue)
+            const vs = v.length > 18 ? v.slice(0, 16) + '…' : v
+            items.push(['Keep rows = "' + vs + '"', () => go('filter', E.isBlank(cellValue) ? { column: col, op: 'blank' } : { column: col, op: 'eq', value: v })])
+            items.push(['Remove rows = "' + vs + '"', () => go('filter', E.isBlank(cellValue) ? { column: col, op: 'notblank' } : { column: col, op: 'ne', value: v })])
+        }
+        items.push(null)
+        items.push(['Rename…', () => { go('rename', { from: col, to: col }, true); setTimeout(() => { const i = document.querySelectorAll('#form input[type=text]'); if (i.length) { i[i.length - 1].focus(); i[i.length - 1].select() } }, 30) }])
+        items.push(['Remove column', () => {
+            if (prev && prev.type === 'removecols' && !prev.disabled) { prev.columns = (prev.columns || []).concat([col]); closeColMenu(); changed(true) } // one step for many clicks
+            else go('removecols', { columns: [col] })
+        }])
+        items.push(['Change type', Object.keys(E.TYPES).map(t => [E.TYPES[t], () => go('changetype', { columns: [col], to: t })])])
+        items.push(['Group by ' + (col.length > 16 ? col.slice(0, 14) + '…' : col), () => go('groupby', { groupBy: [col], aggs: [{ name: '', op: 'rows', column: '' }] }, true)])
+        items.push(['Clean', [
+            ['Trim and clean text', () => go('text', { columns: [col], op: 'clean' })],
+            ['Replace values…', () => go('replace', { columns: [col] }, true)],
+            ['Fill down', () => go('fill', { columns: [col], direction: 'down' })],
+            ['Split column…', () => go('split', { column: col }, true)],
+            ['Remove blank rows', () => go('removeblank', { columns: [col] })],
+            ['Remove errors', () => go('errors', { columns: [col], mode: 'remove' })],
+            ['Remove duplicates', () => go('dedupe', { columns: [col] })]
+        ]])
+        items.push(['If / then column…', () => go('conditional', { rules: [{ column: col, op: 'eq', value: '', valueCol: false, output: '', outputCol: false }] }, true)])
+        const m = h('div', { id: 'colMenu', class: 'ctxmenu', role: 'menu' })
+        m.appendChild(h('div', { class: 'ctx-title', text: col, title: col }))
+        items.forEach(it => {
+            if (!it) { m.appendChild(h('div', { class: 'sep' })); return }
+            if (Array.isArray(it[1])) {
+                const sub = h('div', { class: 'ctxmenu sub' })
+                it[1].forEach(si => sub.appendChild(h('button', { class: 'ci', text: si[0], onclick: si[1] })))
+                m.appendChild(h('div', { class: 'ci has-sub', tabindex: '0' }, h('span', { text: it[0] }), h('span', { class: 'arr', text: '›' }), sub))
+            } else m.appendChild(h('button', { class: 'ci', text: it[0], onclick: it[1] }))
+        })
+        document.body.appendChild(m)
+        const W = window.innerWidth, H = window.innerHeight
+        const r = m.getBoundingClientRect()
+        m.style.left = Math.max(4, Math.min(x, W - r.width - 4)) + 'px'
+        m.style.top = Math.max(4, Math.min(y, H - r.height - 4)) + 'px'
+        if (x + r.width + 200 > W) m.classList.add('subs-left')
     }
 
     // ---------- preview grid ----------
@@ -919,7 +1374,8 @@
         if (!S.res) return
         const t = S.res.snapshots[S.sel]
         if (!t) {
-            body.appendChild(h('div', { class: 'pv-empty', text: S.res.error ? 'Cannot show data: ' + S.res.error : 'No data' }))
+            if (S.res.error && S.res.errorStep !== null) body.appendChild(h('div', { class: 'pv-empty' }, h('div', { text: 'Cannot show the data here because of an error:' }), errorHelp(S.res.errorStep, false)))
+            else body.appendChild(h('div', { class: 'pv-empty', text: 'No data' }))
             return
         }
         const prev = S.sel > 0 ? S.res.snapshots[S.sel - 1] : null
@@ -927,8 +1383,16 @@
         info.textContent = t.rows.length + ' rows × ' + t.columns.length + ' columns' + (t.rows.length > MAX ? ' (showing first ' + MAX + ')' : '')
         const table = h('table', { class: 'grid' })
         const hr = h('tr', null, h('th', { class: 'rn', text: '#' }))
-        t.columns.forEach(c => hr.appendChild(h('th', { class: prev && prev.columns.indexOf(c) < 0 ? 'new' : '', text: c, title: c })))
-        table.appendChild(h('thead', null, hr))
+        t.columns.forEach(c => {
+            const th = h('th', { class: prev && prev.columns.indexOf(c) < 0 ? 'new' : '', title: c + '\nRight-click (or ▾) for sort, filter, rename, remove, change type, group by…' },
+                h('span', { class: 'hn', text: c }),
+                h('button', { class: 'hmenu', text: '▾', title: 'Column menu', onclick: ev => { ev.stopPropagation(); const r = ev.target.getBoundingClientRect(); colMenu(c, r.left, r.bottom + 2) } }))
+            th.addEventListener('contextmenu', ev => { ev.preventDefault(); colMenu(c, ev.clientX, ev.clientY) })
+            hr.appendChild(th)
+        })
+        const thead = h('thead', null, hr)
+        if (S.showProfile) thead.appendChild(profileRow(t))
+        table.appendChild(thead)
         const tb = h('tbody')
         t.rows.slice(0, MAX).forEach((r, i) => {
             const tr = h('tr', null, h('td', { class: 'rn', text: String(i + 1) }))
@@ -947,8 +1411,11 @@
                     }
                 }
                 else if (typeof v === 'boolean') txt = v ? 'TRUE' : 'FALSE'
+                else if (E.isErrorValue(v)) { cls = 'errv'; txt = v }
                 else txt = String(v)
-                tr.appendChild(h('td', { class: cls, text: txt, title: txt }))
+                const td = h('td', { class: cls, text: txt, title: txt })
+                td.addEventListener('contextmenu', ev => { ev.preventDefault(); colMenu(t.columns[j], ev.clientX, ev.clientY, v) })
+                tr.appendChild(td)
             })
             tb.appendChild(tr)
         })
@@ -957,13 +1424,49 @@
         body.appendChild(table)
     }
 
+    // Column profile under the headers: a filled / blank / error bar, distinct count, min / max.
+    function shortVal(v, fmt) {
+        if (typeof v === 'number') {
+            if (E.looksDateFormat(fmt)) return E.serialToISO(v)
+            const a = Math.abs(v)
+            return a >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : String(Math.round(v * 100) / 100)
+        }
+        const s = String(v)
+        return s.length > 10 ? s.slice(0, 9) + '…' : s
+    }
+    function profileRow(t) {
+        const tr = h('tr', { class: 'prof' }, h('th', { class: 'rn', title: 'Column profile (whole table, not only the rows shown)', text: 'ⓘ' }))
+        E.profileTable(t).forEach((p, j) => {
+            const n = p.rows || 1
+            const pct = x => (Math.round(x / n * 1000) / 10) + '%'
+            const filled = p.rows - p.blanks - p.errors
+            const bar = h('div', { class: 'pbar' },
+                h('span', { class: 'pf', style: 'width:' + pct(filled) }), h('span', { class: 'pe', style: 'width:' + pct(p.errors) }),
+                h('span', { class: 'pb', style: 'width:' + pct(p.blanks) }))
+            const tip = [p.rows + ' rows', filled + ' filled', p.blanks + ' blank', p.errors + ' error(s)', p.distinct + ' distinct' + (p.unique ? ' (all different)' : '')]
+            if (p.min !== null && p.min !== undefined) tip.push('min ' + shortVal(p.min, t.formats[j]) + ', max ' + shortVal(p.max, t.formats[j]))
+            const line1 = h('div', { class: 'pl' },
+                p.errors ? h('span', { class: 'pe-t', text: p.errors + ' err' }) : null,
+                p.blanks ? h('span', { class: 'pb-t', text: p.blanks + ' blank' }) : null,
+                h('span', { text: p.distinct + ' distinct' }))
+            const line2 = p.min !== null && p.min !== undefined ? h('div', { class: 'pl muted', text: shortVal(p.min, t.formats[j]) + ' – ' + shortVal(p.max, t.formats[j]) }) : null
+            const th = h('th', { title: tip.join('\n') }, bar, line1, line2)
+            if (p.errors) th.appendChild(h('button', { class: 'link small', text: 'Remove errors', onclick: () => addStep('errors', { columns: [t.columns[j]], mode: 'remove' }) }))
+            tr.appendChild(th)
+        })
+        return tr
+    }
+
     // ---------- run ----------
 
     function recompute() {
         status('Calculating…', 'busy')
         try {
             S.res = R.preview(wb(), S.query, S.queries)
-            if (S.res.error) status((S.res.errorStep === -1 ? 'Source' : 'Step ' + (S.res.errorStep + 1)) + ': ' + S.res.error, 'error')
+            if (S.res.error) {
+                const st = S.res.errorStep >= 0 ? S.query.steps[S.res.errorStep] : null
+                status((S.res.errorStep === -1 ? 'Source' : 'Step ' + (S.res.errorStep + 1)) + ': ' + E.explainError(S.res.errorObj || S.res.error, st).reason, 'error')
+            }
             else {
                 const last = S.res.snapshots[S.res.snapshots.length - 1]
                 status('OK · result has ' + last.rows.length + ' rows and ' + last.columns.length + ' columns' + (S.dirty ? ' · not saved yet' : ''))
@@ -1301,6 +1804,8 @@
         S.query.output = saved.output
         S.queries = R.listQueries(S.wbName).filter(x => x.name !== saved.name)
         S.dirty = false
+        S.savedAt = new Date()
+        setSaveChip()
         R.notifyChanged()
         return saved
     }
@@ -1310,6 +1815,7 @@
     }
 
     function doLoad() {
+        IO.setFileCache(true) // empties the file cache: Load reads the files fresh
         status('Loading…', 'busy')
         setTimeout(() => {
             try {
@@ -1346,20 +1852,30 @@
         document.getElementById('ldGo').onclick = () => { readDialog(); closeLoadDialog(); doLoad() }
         document.getElementById('loadDlg').addEventListener('keydown', ev => { if (ev.key === 'Escape') closeLoadDialog() })
         document.getElementById('btnMin').onclick = minimise
+        // Close with unsaved changes: no question box. The first click warns, a second click within 4 s closes.
+        let closeAsked = 0
         document.getElementById('btnCancel').onclick = () => {
-            if (S.dirty && !confirm('Close without saving your changes?')) return
+            if (S.dirty && Date.now() - closeAsked > 4000) {
+                closeAsked = Date.now()
+                PQ.shell.toast('Unsaved changes. Click Close again to discard, or Minimise to keep them.', 'warn', 'Close', closeWindow, 4000)
+                return
+            }
             closeWindow()
         }
+        PQ.shell.moreMenu(document.getElementById('btnMore'), document.getElementById('moreMenu'))
+        document.getElementById('btnTheme').onclick = () => PQ.shell.cycleTheme()
     }
 
     // ---------- collapsible panes ----------
 
-    function pref(key, val) { // remembered per computer; never required
+    function pref(key, val, asNumber) { // remembered per computer; never required. pref(key, undefined, true) reads a number
         try {
+            if (val === undefined && asNumber) return parseInt(window.localStorage.getItem('pq_' + key) || '0', 10) || 0
             if (val === undefined) return window.localStorage.getItem('pq_' + key) === '1'
-            window.localStorage.setItem('pq_' + key, val ? '1' : '0')
+            if (val === null) window.localStorage.removeItem('pq_' + key)
+            else window.localStorage.setItem('pq_' + key, typeof val === 'number' ? String(val) : (val ? '1' : '0'))
         } catch (e) { /* storage blocked */ }
-        return false
+        return asNumber ? 0 : false
     }
 
     function setSide(collapsed) {
@@ -1369,29 +1885,35 @@
 
     function setForm(collapsed) {
         document.querySelector('.app').classList.toggle('form-collapsed', collapsed)
-        document.getElementById('btnForm').textContent = collapsed ? '▼ Show step settings' : '▲ Hide step settings'
+        document.getElementById('btnForm').textContent = collapsed ? '‹ Show settings' : 'Hide settings ›'
         pref('formCollapsed', collapsed)
     }
 
-    // Drag line between the step settings and the preview. The height is remembered.
-    const FORM_MIN = 60, PREVIEW_MIN = 90
-    function setFormHeight(h) {
+    // Drag bar between the preview and the step settings (right panel). The width is remembered.
+    // (setFormHeight keeps its old name; it now sets the WIDTH of the panel. 0 = normal width.)
+    const FORM_MIN = 240, PREVIEW_MIN = 280, FORM_WIDE = 520
+    function setFormHeight(w) {
         const form = document.getElementById('form')
-        if (!h) { form.classList.remove('sized'); form.style.height = ''; return }
-        const work = document.querySelector('.work')
-        const max = Math.max(FORM_MIN, work.clientHeight - PREVIEW_MIN - 7)
-        h = Math.round(Math.min(Math.max(h, FORM_MIN), max))
-        form.classList.add('sized')
-        form.style.height = h + 'px'
-        return h
+        if (!w) {
+            form.classList.remove('sized'); form.style.width = ''; form.style.flexBasis = ''
+        } else {
+            const work = document.querySelector('.work')
+            const max = Math.max(FORM_MIN, work.clientWidth - PREVIEW_MIN - 8)
+            w = Math.round(Math.min(Math.max(w, FORM_MIN), max))
+            form.classList.add('sized')
+            form.style.width = w + 'px'; form.style.flexBasis = w + 'px'
+        }
+        form.classList.toggle('wide', form.offsetWidth >= FORM_WIDE) // wide: labels beside the fields
+        return w
     }
 
     function bindSplitter() {
         const sp = document.getElementById('splitter'), form = document.getElementById('form'), appEl = document.querySelector('.app')
-        let startY = 0, startH = 0, dragging = false
+        let startX = 0, startW = 0, dragging = false, moved = false
         const move = ev => {
             if (!dragging) return
-            setFormHeight(startH + (ev.clientY - startY))
+            if (Math.abs(ev.clientX - startX) > 1) moved = true
+            if (moved) setFormHeight(startW - (ev.clientX - startX))
             ev.preventDefault()
         }
         const up = () => {
@@ -1399,24 +1921,25 @@
             dragging = false
             sp.classList.remove('drag'); appEl.classList.remove('dragging')
             document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up)
-            try { window.localStorage.setItem('pq_formHeight', String(form.offsetHeight)) } catch (e) { /* ignore */ }
+            if (moved) pref('formWidth', form.offsetWidth)
         }
         sp.addEventListener('mousedown', ev => {
             if (ev.button !== 0) return
-            dragging = true
-            startY = ev.clientY; startH = form.offsetHeight
+            dragging = true; moved = false
+            startX = ev.clientX; startW = form.offsetWidth
             sp.classList.add('drag'); appEl.classList.add('dragging')
             document.addEventListener('mousemove', move); document.addEventListener('mouseup', up)
             ev.preventDefault()
         })
+        // double-click: big <-> normal
         sp.addEventListener('dblclick', () => {
-            setFormHeight(0)
-            try { window.localStorage.removeItem('pq_formHeight') } catch (e) { /* ignore */ }
+            const bigW = Math.round(document.querySelector('.work').clientWidth * 0.55)
+            if (Math.abs(form.offsetWidth - bigW) > 4) pref('formWidth', setFormHeight(bigW))
+            else { setFormHeight(0); pref('formWidth', null) }
         })
-        let saved = 0
-        try { saved = parseInt(window.localStorage.getItem('pq_formHeight') || '0', 10) || 0 } catch (e) { saved = 0 }
+        const saved = pref('formWidth', undefined, true)
         if (saved) setFormHeight(saved)
-        window.addEventListener('resize', () => { if (form.classList.contains('sized')) setFormHeight(form.offsetHeight) })
+        window.addEventListener('resize', () => { if (form.classList.contains('sized')) setFormHeight(form.offsetWidth) })
     }
 
     function bindPanes() {
@@ -1434,6 +1957,19 @@
         let n = base, k = 1
         while (R.findQuery(S.queries, n)) n = base + (++k)
         return n
+    }
+
+    function bindProfileToggle() {
+        const b = document.getElementById('btnProfile')
+        if (!b) return
+        const show = () => { b.textContent = S.showProfile ? 'Profile ✓' : 'Profile'; b.classList.toggle('on', !!S.showProfile) }
+        b.onclick = () => {
+            S.showProfile = !S.showProfile
+            try { window.localStorage.setItem('pq_profile', S.showProfile ? '1' : '0') } catch (e) { /* ignore */ }
+            show()
+            renderPreview()
+        }
+        show()
     }
 
     function init() {
@@ -1478,10 +2014,22 @@
         bindButtons()
         bindPanes()
         buildAddMenu()
+        IO.setFileCache(true) // files are read once per 30 s while editing, not on every key press
+        S.showProfile = !(function () { try { return window.localStorage.getItem('pq_profile') === '0' } catch (e) { return false } })()
+        bindProfileToggle()
+        bindUndo()
+        document.addEventListener('click', ev => { const m = document.getElementById('colMenu'); if (m && !m.contains(ev.target)) closeColMenu() })
+        document.addEventListener('keydown', ev => { if (ev.key === 'Escape') closeColMenu() })
         recompute()
         renderForm()
+        // save chip: also follows changes made outside changed() (query name, Load window)
+        setSaveChip()
+        const chipSoon = () => setTimeout(setSaveChip, 0)
+        document.addEventListener('input', chipSoon, true)
+        document.addEventListener('change', chipSoon, true)
+        document.addEventListener('click', chipSoon, true)
     }
 
-    window.PQEditor = { state: S, recompute, renderForm }
+    window.PQEditor = { state: S, recompute, renderForm, undo, redo, colMenu }
     init()
 })()
