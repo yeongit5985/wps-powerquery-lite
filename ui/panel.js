@@ -106,6 +106,11 @@
             const r = el('input')
             r.type = 'radio'; r.name = group; r.value = k; r.checked = k === mode
             r.addEventListener('change', mark)
+            if (k === 'report' && !q.report) { // a report needs its fields first: they are chosen in the editor
+                r.disabled = true
+                lab.classList.add('off')
+                lab.title = 'Set up the report first: click Edit, then Load…, then Report.'
+            }
             lab.appendChild(r)
             lab.appendChild(el('span', '', R.LOAD_KINDS[k]))
             box.appendChild(lab)

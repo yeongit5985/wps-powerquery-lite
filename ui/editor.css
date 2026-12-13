@@ -365,3 +365,41 @@
     .preview-head #pvInfo { display: none; }
     .form { max-width: 300px; }
 }
+
+/* ---------- 2.1: Report builder (our own pivot) in the Load window ---------- */
+.ldreport { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; min-height: 0; flex: 1 1 auto; display: flex; flex-direction: column; }
+.ldreport.hidden { display: none; }
+.dlg.wide.rep { width: min(1120px, calc(100vw - 32px)); height: calc(100vh - 32px); }
+.ld-msg { color: var(--red); margin-right: auto; font-size: 12px; max-width: 70%; }
+.rp-grid { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; min-height: 0; flex: 1 1 auto; }
+.rp-build { overflow: auto; min-height: 0; padding-right: 6px; }
+.rp-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.rp-head .grow { flex: 1; }
+.rp-fields { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; max-height: 96px; overflow: auto; }
+.rp-fields .chip { cursor: grab; }
+.rp-zone { border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin-bottom: 8px; background: var(--panel); }
+.rp-zone.over { border-color: var(--accent); background: var(--sel); }
+.rp-zt { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.rp-item { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; background: var(--head); }
+.rp-l1 { display: flex; align-items: center; gap: 4px; }
+.rp-l1 .rp-name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-l2 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.rp-l2 select { max-width: 100%; font-size: 12px; padding: 3px 6px; }
+.rp-l2 .rp-vname { flex: 1 1 120px; min-width: 90px; font-size: 12px; padding: 3px 6px; }
+.rp-n { width: 54px; font-size: 12px; padding: 3px 6px; }
+.rp-empty { padding: 4px 2px 8px; }
+.rp-add { width: 100%; font-size: 12px; }
+.rp-opts { margin-top: 4px; }
+.rp-orow { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.rp-orow.wrap { flex-wrap: wrap; gap: 4px 14px; }
+.rp-orow .k { width: 96px; color: var(--muted); flex: none; }
+.rp-orow select { min-width: 0; flex: 1 1 auto; max-width: 240px; }
+.rp-pv { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.rp-paper { overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: #fff; flex: 1 1 auto; min-height: 120px; }
+.rp-sheet { border-collapse: collapse; font-size: 12px; color: #1c1917; font-variant-numeric: tabular-nums; }
+.rp-sheet td, .rp-sheet th { border: 1px solid #d6d3d1; padding: 3px 8px; white-space: nowrap; text-align: left; font-weight: 400; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.rp-sheet.nolines td, .rp-sheet.nolines th { border-color: transparent; }
+.rp-sheet .num { text-align: right; }
+.rp-hint { border: 1px dashed var(--line); border-radius: 10px; padding: 24px; text-align: center; }
+@media (max-width: 1000px) { .rp-grid { grid-template-columns: 300px minmax(0, 1fr); } }
+.rp-warn { margin: 0; padding: 6px 10px; font-size: 12px; }

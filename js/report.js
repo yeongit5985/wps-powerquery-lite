@@ -634,6 +634,15 @@
         const colKinds = [], colValue = [], colSlot = []
         for (let c = 0; c < L; c++) { colKinds.push('label'); colValue.push(-1); colSlot.push(-1) }
         colDefs.forEach(d => { colKinds.push(d.kind); colValue.push(d.v); colSlot.push(d.slot) })
+        const fracMemo = {}
+        const hasFraction = ci => {
+            if (fracMemo[ci] === undefined) {
+                let any = false
+                for (let i = 0; i < n && !any; i++) { const x = data[i][ci]; if (typeof x === 'number' && x % 1 !== 0) any = true }
+                fracMemo[ci] = any
+            }
+            return fracMemo[ci]
+        }
         const numFormats = []
         for (let c = 0; c < L; c++) numFormats.push(H === R ? null : (fmts[ri[H + c]] || null))
         colDefs.forEach(d => {
@@ -643,6 +652,8 @@
             else if (v.show === 'rank' || COUNT_OPS[v.op]) f = '0'
             else if (v.op === 'join') f = null
             else f = v.fmt && !/^general$/i.test(v.fmt) ? v.fmt : null
+            // a number with no format of its own: thousands separators, 2 decimals when the data has decimals
+            if (!f && NUMERIC_OPS[v.op] && v.ci >= 0) f = v.op === 'avg' || hasFraction(v.ci) ? '#,##0.00' : '#,##0'
             if (sp.zeroAs !== '0' && !TEXT_OPS[v.op]) f = zeroFormat(f, sp.zeroAs)
             numFormats.push(f)
         })

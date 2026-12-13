@@ -2261,6 +2261,7 @@
         S.styleDraft = fixStyle(JSON.parse(JSON.stringify(q.pivotStyle || defaultStyle())))
         S.styleName = ''
         S.layoutDraft.fields = S.layoutDraft.fields || {}
+        S.reportDraft = q.report ? PQ.report.normalizeSpec(JSON.parse(JSON.stringify(q.report))) : null
         markKind()
     }
 
@@ -2493,8 +2494,14 @@
         document.getElementById('ldGo').textContent = k === 'none' ? 'Save (connection only)' : 'Load'
         const pv = document.getElementById('ldPivot')
         pv.classList.toggle('hidden', k !== 'pivot')
-        document.querySelector('#loadDlg .dlg').classList.toggle('wide', k === 'pivot')
+        const rp = document.getElementById('ldReport')
+        rp.classList.toggle('hidden', k !== 'report')
+        document.querySelector('#loadDlg .dlg').classList.toggle('wide', k === 'pivot' || k === 'report')
+        document.querySelector('#loadDlg .dlg').classList.toggle('rep', k === 'report')
         if (k === 'pivot' && !pv.childNodes.length) renderLayout()
+        if (k === 'report' && !rp.childNodes.length && PQ.reportUI) PQ.reportUI.render()
+        const lm = document.getElementById('ldMsg')
+        if (lm) lm.textContent = ''
     }
 
     // take the choices from the Load window into the query
@@ -2511,15 +2518,18 @@
             const any = Object.keys(L.fields || {}).length || ['form', 'repeat', 'subtotals', 'grand', 'blank'].some(x => L[x] && L[x] !== 'keep')
             if (any) q.pivotLayout = L; else delete q.pivotLayout
         }
-        if (k === 'pivot' && S.styleDraft) {
+        if ((k === 'pivot' || k === 'report') && S.styleDraft) {
             if (IO.hasPivotStyle(S.styleDraft)) q.pivotStyle = S.styleDraft; else delete q.pivotStyle
         }
+        if (k === 'report' && S.reportDraft) q.report = PQ.report.tidySpec(S.reportDraft)
         S.dirty = true
         updateLoadSummary()
     }
 
     function openLoadDialog() {
         document.getElementById('ldPivot').innerHTML = ''
+        document.getElementById('ldReport').innerHTML = ''
+        flushPending()
         syncDialog()
         document.getElementById('loadDlg').classList.remove('hidden')
         try { document.getElementById('ldGo').focus() } catch (e) { /* ignore */ }
@@ -2595,8 +2605,26 @@
         document.getElementById('btnLoad').onclick = openLoadDialog
         document.getElementById('btnLoadTo').onclick = openLoadDialog
         document.getElementById('ldCancel').onclick = closeLoadDialog
-        document.getElementById('ldGo').onclick = () => { readDialog(); closeLoadDialog(); doLoad() }
-        document.getElementById('loadDlg').addEventListener('keydown', ev => { if (ev.key === 'Escape') closeLoadDialog() })
+        document.getElementById('ldGo').onclick = () => {
+            // a report must have its fields before it can be loaded: say so in the window, do not close it
+            const why = chosenKind() === 'report' && PQ.reportUI ? PQ.reportUI.problem() : ''
+            document.getElementById('ldMsg').textContent = why || ''
+            if (why) return
+            readDialog(); closeLoadDialog(); doLoad()
+        }
+        // Esc closes the Load window from anywhere; Tab stays inside it
+        document.addEventListener('keydown', ev => {
+            const dlg = document.getElementById('loadDlg')
+            if (dlg.classList.contains('hidden')) return
+            if (ev.key === 'Escape') { ev.preventDefault(); closeLoadDialog(); try { document.getElementById('btnLoad').focus() } catch (e) { /* ignore */ } return }
+            if (ev.key !== 'Tab') return
+            const list = Array.prototype.filter.call(dlg.querySelectorAll('button, input, select, textarea, [tabindex]'), el => !el.disabled && el.offsetParent !== null && el.getAttribute('tabindex') !== '-1')
+            if (!list.length) return
+            const first = list[0], last = list[list.length - 1]
+            if (!dlg.contains(document.activeElement)) { ev.preventDefault(); first.focus() }
+            else if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus() }
+            else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus() }
+        })
         document.getElementById('btnMin').onclick = minimise
         // Close with unsaved changes: no question box. The first click warns, a second click within 4 s closes.
         let closeAsked = 0
@@ -2780,6 +2808,8 @@
 
     API.state = S; API.recompute = recompute; API.renderForm = renderForm; API.renderPreview = renderPreview; API.undo = undo; API.redo = redo
     API.colMenu = colMenu; API.addStep = addStep; API.addSteps = addSteps; API.changed = changed; API.status = status; API.h = h
+    API.stylePresets = STYLE_PRESETS; API.savedStyles = savedStyles; API.fixStyle = fixStyle; API.defaultStyle = defaultStyle
+    API.selectEl = selectEl; API.textEl = textEl; API.checkEl = checkEl; API.openLoadDialog = openLoadDialog
     API.reloadData = reloadData; API.flatName = flatName; API.selectStep = selectStep; API.showRows = showRows
     init()
 })()
