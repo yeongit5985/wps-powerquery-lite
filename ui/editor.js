@@ -2026,8 +2026,8 @@
     }
 
     // "Show rows": the preview shows only these rows of the table at the selected step (no step is added). mark: { 'row,col': true }
-    function showRows(rows, what, mark, focusCol) {
-        S.pvFilter = { sel: S.sel, rows: rows.slice(), what: what || 'a problem', mark: mark || {}, col: focusCol }
+    function showRows(rows, what, mark, focusCol, plain) {
+        S.pvFilter = { sel: S.sel, rows: rows.slice(), what: what || 'a problem', mark: mark || {}, col: focusCol, plain: !!plain }
         renderPreview()
     }
     function selectStep(i) { S.sel = Math.max(0, Math.min(i, S.query.steps.length)); S.pvFilter = null; renderSteps(); renderForm(); renderPreview() }
@@ -2073,7 +2073,7 @@
         if (filter) {
             const n = filter.rows.length
             body.appendChild(h('div', { class: 'pv-filter', id: 'pvFilter' },
-                h('span', { text: 'Showing ' + Math.min(n, idx.length) + ' of ' + total + ' rows' + (filter.before ? ' before this step' : '') + ': rows with ' + filter.what + (n > idx.length ? ' (first ' + idx.length + ' of ' + n + ')' : '') + ' · ' }),
+                h('span', { text: 'Showing ' + Math.min(n, idx.length) + ' of ' + total + ' rows' + (filter.before ? ' before this step' : '') + ': ' + (filter.plain ? '' : 'rows with ') + filter.what + (n > idx.length ? ' (first ' + idx.length + ' of ' + n + ')' : '') + ' · ' }),
                 h('button', { class: 'link', id: 'pvClear', text: 'Clear', title: 'Show all rows again', onclick: () => { S.pvFilter = null; renderPreview() } })))
         }
         // cells this step changed (only when the rows still line up with the table before the step)
