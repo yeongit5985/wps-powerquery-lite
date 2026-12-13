@@ -1,7 +1,7 @@
 # Power Query Lite for WPS – notes for Claude
 
 A WPS Spreadsheets **JS add-in** (wpsjs, plain JS, no framework, no bundling) that works like Excel Power Query.
-User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.6.0**.
+User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.7.0**.
 
 ## How the user likes to work
 - Use **simple English**.
@@ -16,6 +16,8 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.6.0**.
   v1.5.0: numformat ("Format cells": number formats, `numFormatCode` + `formatSample` for the sample box and the preview).
   To add a step: STEP_LABELS + stepSummary + newStep + applyStep in engine.js; STEP_HELP + MENU_GROUPS + a form in editor.js.
   `runSteps(..., {liveTail:true})` keeps formula steps at the END as live sheet formulas; formula steps elsewhere are calculated on a hidden scratch sheet.
+- PivotTable output (wpsio.js `writePivot`): `applyPivotFormats` (value field number formats), `applyPivotLayout` (`q.pivotLayout`),
+  `applyPivotStyle` (`q.pivotStyle`, v1.7.0; direct cell formatting re-applied on refresh + `SheetPivotTableUpdate` in ribbon.js).
 - `js/wpsio.js` – WPS object model: read sources (skips empty rows above the header), write output, evaluate formulas
   on `_PQLite_Temp`, store queries as JSON in very hidden sheet `_PQLite_Queries`.
 - `js/runner.js` – resolve sources, preview, save / refresh / delete queries.

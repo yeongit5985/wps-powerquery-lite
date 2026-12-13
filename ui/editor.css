@@ -165,7 +165,7 @@
 .nf-sample .red { color: var(--danger); }
 
 /* PivotTable layout in the Load window */
-.dlg.wide { width: 760px; max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
+.dlg.wide { width: 900px; max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
 .dlg.wide .kinds { flex-direction: row; flex-wrap: wrap; }
 .dlg.wide .kind { flex: 1 1 160px; }
 .dlg.wide .kind .d { display: none; }
@@ -184,3 +184,21 @@
 .ld-fields td.fname { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ld-fields tr.set td.fname { font-weight: 600; color: var(--blue); }
 .ld-fields select { font-size: 12px; padding: 1px 2px; max-width: 200px; }
+
+/* PivotTable style in the Load window */
+.ld-style { border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.ld-style .ld-head select { max-width: 190px; }
+.ld-style .ld-head button.small { padding: 2px 8px; }
+.st-grid { display: flex; gap: 12px; align-items: flex-start; }
+.st-grid .ld-fwrap { flex: 1 1 auto; max-height: none; }
+.st-pv { flex: 0 0 290px; }
+.st-sample { border-collapse: collapse; font-size: 11px; margin-top: 3px; width: 100%; }
+.st-parts td { white-space: nowrap; }
+.cpick { display: inline-flex; align-items: center; gap: 3px; }
+.cpick input[type=color] { width: 34px; height: 20px; padding: 0; border: 1px solid var(--line); }
+.cpick input[type=color]:disabled { opacity: .3; }
+.st-parts .opt { margin-right: 6px; }
+.st-grid .ld-fwrap { overflow-x: auto; }
+.st-pv { flex-basis: 260px; }
+.st-parts th, .st-parts td { padding: 2px 4px; }
+.st-parts .opt { margin-right: 3px; }

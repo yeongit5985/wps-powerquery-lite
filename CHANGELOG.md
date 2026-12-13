@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.0
+- **PivotTable style** in the Load window (under the PivotTable layout): make your own look instead of a fixed WPS template.
+  - Start from the WPS style, or from plain (no WPS style).
+  - Fill colour, font colour, bold / italic / underline for: the header row, the 1st / 2nd / 3rd row field (e.g. Section, BQ Description, Description), item rows, a band colour for every 2nd item row, subtotal rows, the grand total row and the value cells.
+  - Whole table: font and size, borders (all thin lines / outside only / none), wrap text, fit column width, width of the label column.
+  - Value cells: show zero as "-".
+  - A **Sample** shows the look before you load.
+  - Ready-made styles (BQ report, Clean grey, Plain black & white), and **Save style** to keep your own by name and use it in other queries (kept on this computer).
+  - Applied again after every Load / Refresh, and after you drag a field (where WPS allows).
+
 ## 1.6.0
 - **PivotTable layout** in the Load window (shown when you pick PivotTable):
   - Whole table: Compact / Outline / Tabular form, repeat item labels or not, subtotals on / off, grand totals, blank rows.

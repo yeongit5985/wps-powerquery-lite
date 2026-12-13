@@ -1015,6 +1015,8 @@
             box.appendChild(lab)
         })
         S.layoutDraft = JSON.parse(JSON.stringify(q.pivotLayout || defaultLayout()))
+        S.styleDraft = fixStyle(JSON.parse(JSON.stringify(q.pivotStyle || defaultStyle())))
+        S.styleName = ''
         S.layoutDraft.fields = S.layoutDraft.fields || {}
         markKind()
     }
@@ -1089,6 +1091,151 @@
         })
         box.appendChild(h('div', { class: 'ld-fwrap' }, tbl))
         box.appendChild(h('div', { class: 'help', text: 'Drag the fields into Rows / Columns / Values in the WPS PivotTable panel as usual. These settings are applied on every Load and Refresh (and right after you drag a field, where WPS allows). "(as set in WPS)" leaves that setting alone.' }))
+        box.appendChild(h('div', { id: 'ldStyle', class: 'ld-style' }))
+        renderStyle()
+    }
+
+    // ---------- PivotTable style (in the Load window) ----------
+
+    function defaultStyle() {
+        return { base: 'keep', font: '', size: '', border: 'keep', wrap: 'keep', widths: 'keep', labelWidth: '',
+            header: {}, levels: [{}, {}, {}], items: {}, band: {}, subtotal: {}, grand: {}, values: {} }
+    }
+    const STYLE_PRESETS = {
+        'BQ report': { base: 'none', font: '', size: '', border: 'thin', wrap: 'yes', widths: 'keep', labelWidth: '50',
+            header: { fill: '#D9E1F2', bold: true }, levels: [{ bold: true, underline: true }, { underline: true }, {}],
+            items: {}, band: {}, subtotal: { bold: true }, grand: { fill: '#D9E1F2', bold: true }, values: { zeroDash: true } },
+        'Clean grey': { base: 'none', font: '', size: '', border: 'thin', wrap: 'keep', widths: 'auto', labelWidth: '',
+            header: { fill: '#404040', color: '#FFFFFF', bold: true }, levels: [{ fill: '#E7E6E6', bold: true }, { bold: true }, {}],
+            items: {}, band: { fill: '#F7F7F7' }, subtotal: { fill: '#E7E6E6', bold: true }, grand: { fill: '#404040', color: '#FFFFFF', bold: true }, values: {} },
+        'Plain black & white': { base: 'none', font: '', size: '', border: 'thin', wrap: 'keep', widths: 'keep', labelWidth: '',
+            header: { bold: true }, levels: [{ bold: true }, {}, {}], items: {}, band: {}, subtotal: { bold: true }, grand: { bold: true }, values: {} }
+    }
+    const STYLE_KEY = 'pq_pivotStyles'
+    function savedStyles() {
+        try { return JSON.parse(window.localStorage.getItem(STYLE_KEY) || '{}') || {} } catch (e) { return {} }
+    }
+    function storeStyles(o) {
+        try { window.localStorage.setItem(STYLE_KEY, JSON.stringify(o)); return true } catch (e) { return false }
+    }
+    const clone = o => JSON.parse(JSON.stringify(o))
+
+    function fixStyle(st) {
+        const d = defaultStyle()
+        Object.keys(d).forEach(k => { if (st[k] === undefined) st[k] = d[k] })
+        while (st.levels.length < 3) st.levels.push({})
+        return st
+    }
+
+    // one colour: a tick to use it + the colour box
+    function colorPick(part, key, onChange) {
+        const on = !!part[key]
+        const box = h('input', { type: 'color', value: part[key] || (key === 'fill' ? '#ffffff' : '#000000'), disabled: !on })
+        const cb = h('input', { type: 'checkbox', checked: on, title: 'Use a colour' })
+        cb.addEventListener('change', () => { if (cb.checked) part[key] = box.value; else delete part[key]; box.disabled = !cb.checked; onChange() })
+        box.addEventListener('input', () => { part[key] = box.value; onChange() })
+        return h('span', { class: 'cpick' }, cb, box)
+    }
+    function flag(part, key, label, onChange) {
+        const cb = h('input', { type: 'checkbox', checked: !!part[key] })
+        cb.addEventListener('change', () => { if (cb.checked) part[key] = true; else delete part[key]; onChange() })
+        return h('label', { class: 'opt', title: label }, cb, label)
+    }
+
+    function partCss(p) {
+        if (!p) return ''
+        let css = ''
+        if (p.fill) css += 'background:' + p.fill + ';'
+        if (p.color) css += 'color:' + p.color + ';'
+        if (p.bold) css += 'font-weight:700;'
+        if (p.italic) css += 'font-style:italic;'
+        if (p.underline) css += 'text-decoration:underline;'
+        return css
+    }
+
+    // a small made-up PivotTable that shows the style
+    function stylePreview(st) {
+        const plain = st.base === 'none'
+        const border = st.border === 'thin' ? '1px solid #999' : (st.border === 'none' ? '0' : (plain ? '0' : '1px solid #dde3ea'))
+        const td = (txt, css, num) => h('td', { text: txt, style: 'border:' + border + ';padding:2px 6px;' + (num ? 'text-align:right;' : '') + (css || '') })
+        const lv = st.levels || []
+        const valCss = st.values ? partCss({ color: st.values.color, bold: st.values.bold, fill: st.values.fill }) : ''
+        const dash = v => (v === 0 && st.values && st.values.zeroDash ? '-' : v.toLocaleString('en-US'))
+        const rows = []
+        const item = (k, a, b, c) => {
+            const band = k % 2 === 1 && st.band && st.band.fill ? Object.assign({}, st.items, st.band) : st.items
+            const rc = partCss(band)
+            rows.push(h('tr', null, td(a, rc + partCss(lv[2] || lv[1])), td(b, rc + partCss(lv[2] || {})), td(dash(c), rc + valCss, true)))
+        }
+        rows.push(h('tr', null, td('Section / Item', partCss(st.header)), td('Unit', partCss(st.header)), td('Sum of Qty', partCss(st.header), true)))
+        rows.push(h('tr', null, td('B) EXTERNAL WALLS', partCss(lv[0])), td('', ''), td('', '')))
+        rows.push(h('tr', null, td('Bomba approved bricks…', partCss(lv[1])), td('', ''), td('', '')))
+        item(0, '230mm thick', 'M2', 269); item(1, '110mm thick', 'M2', 0); item(2, '115mm thick', 'M2', 1208)
+        rows.push(h('tr', null, td('B) EXTERNAL WALLS Total', partCss(st.subtotal)), td('', partCss(st.subtotal)), td(dash(1477), partCss(st.subtotal), true)))
+        rows.push(h('tr', null, td('Grand Total', partCss(st.grand)), td('', partCss(st.grand)), td(dash(1477), partCss(st.grand), true)))
+        const t = h('table', { class: 'st-sample', style: (st.font ? 'font-family:' + st.font + ';' : '') + (parseFloat(st.size) > 0 ? 'font-size:' + Math.min(16, parseFloat(st.size) + 2) + 'px;' : '') + (plain ? '' : 'background:#f4f8fd;') })
+        rows.forEach(r => t.appendChild(r))
+        return t
+    }
+
+    function renderStyle() {
+        const box = document.getElementById('ldStyle')
+        if (!box) return
+        box.innerHTML = ''
+        const st = S.styleDraft
+        const redraw = () => renderStyle()
+        const soft = () => { const pv = box.querySelector('.st-sample'); if (pv) pv.parentNode.replaceChild(stylePreview(st), pv) }
+        // saved styles
+        const mine = savedStyles()
+        const opts2 = [['', '(choose a style)']].concat(Object.keys(STYLE_PRESETS).map(k => ['p:' + k, k + ' (ready-made)']))
+            .concat(Object.keys(mine).sort().map(k => ['m:' + k, k]))
+        const pickSel = selectEl(opts2, '', v => {
+            if (!v) return
+            S.styleDraft = fixStyle(clone(v.slice(0, 2) === 'p:' ? STYLE_PRESETS[v.slice(2)] : mine[v.slice(2)]))
+            S.styleName = v.slice(0, 2) === 'm:' ? v.slice(2) : ''
+            renderStyle()
+        })
+        pickSel.id = 'stPick'
+        const nameBox = textEl(S.styleName || '', v => { S.styleName = v }, { placeholder: 'style name', style: 'width:120px', id: 'stName' })
+        const saveBtn = h('button', { class: 'small', id: 'stSave', text: 'Save style', title: 'Keep this style on this computer, to use it again in other queries', onclick: () => {
+            const nm = String(S.styleName || '').trim()
+            if (!nm) { status('Type a name for the style first.', 'error'); return }
+            const all = savedStyles(); all[nm] = clone(st)
+            if (storeStyles(all)) status('Saved PivotTable style "' + nm + '".', 'ok'); else status('Could not save the style on this computer.', 'error')
+            renderStyle()
+        } })
+        const delBtn = mine[S.styleName] ? h('button', { class: 'small danger', text: 'Delete', onclick: () => {
+            const all = savedStyles(); delete all[S.styleName]; storeStyles(all); S.styleName = ''; renderStyle()
+        } }) : null
+        box.appendChild(h('div', { class: 'ld-head' }, h('b', { text: 'PivotTable style' }), h('span', { class: 'grow' }), pickSel, nameBox, saveBtn, delBtn,
+            h('button', { class: 'link small', text: 'Reset', title: 'Leave the look as WPS makes it', onclick: () => { S.styleDraft = defaultStyle(); S.styleName = ''; renderStyle() } })))
+        // whole table
+        const sel = (o, v, fn) => selectEl(o, v, x => { fn(x); redraw() })
+        box.appendChild(h('div', { class: 'ld-whole' },
+            frow('Start from', sel([['keep', 'The WPS PivotTable style'], ['none', 'Plain (no WPS style)']], st.base || 'keep', v => { st.base = v })),
+            frow('Borders', sel([['keep', '(as set in WPS)'], ['thin', 'All thin lines'], ['outside', 'Outside only'], ['none', 'No lines']], st.border || 'keep', v => { st.border = v })),
+            frow('Font', textEl(st.font, v => { st.font = v; soft() }, { placeholder: '(as in WPS)', style: 'width:110px' }),
+                textEl(st.size, v => { st.size = v; soft() }, { placeholder: 'size', style: 'width:50px', type: 'number', min: '6', max: '40' })),
+            frow('Wrap text', sel([['keep', '(as set in WPS)'], ['yes', 'Wrap long text'], ['no', 'One line']], st.wrap || 'keep', v => { st.wrap = v })),
+            frow('Column width', sel([['keep', '(as set in WPS)'], ['auto', 'Fit to the text']], st.widths || 'keep', v => { st.widths = v })),
+            frow('Label column', textEl(st.labelWidth, v => { st.labelWidth = v }, { placeholder: 'width', style: 'width:60px', type: 'number', min: '0', max: '255' }), h('span', { class: 'muted small', text: 'characters' }))))
+        // parts
+        const tbl = h('table', { class: 'ld-fields st-parts' })
+        tbl.appendChild(h('tr', null, h('th', { text: 'Part' }), h('th', { text: 'Fill' }), h('th', { text: 'Font colour' }), h('th', { text: 'Bold / Italic / Underline' }), h('th', { text: '' })))
+        const LV = ['1st row field (e.g. Section)', '2nd row field (e.g. BQ Description)', '3rd and next row fields']
+        const parts = [['header', 'Header row', st.header]].concat(LV.map((l, i) => ['level' + i, l, st.levels[i]]))
+            .concat([['items', 'Item rows', st.items], ['band', 'Every 2nd item row (band)', st.band], ['subtotal', 'Subtotal rows', st.subtotal], ['grand', 'Grand total row', st.grand], ['values', 'Value cells (numbers)', st.values]])
+        parts.forEach(pp => {
+            const p = pp[2]
+            const extra = pp[0] === 'values' ? flag(p, 'zeroDash', 'Zero as "-"', soft) : null
+            tbl.appendChild(h('tr', { 'data-part': pp[0] }, h('td', { class: 'fname', text: pp[1] }),
+                h('td', null, colorPick(p, 'fill', soft)),
+                h('td', null, pp[0] === 'band' ? null : colorPick(p, 'color', soft)),
+                h('td', null, pp[0] === 'band' ? h('span', { class: 'muted small', text: '(fill only)' }) : [flag(p, 'bold', 'B', soft), flag(p, 'italic', 'I', soft), flag(p, 'underline', 'U', soft)]),
+                h('td', null, extra)))
+        })
+        box.appendChild(h('div', { class: 'st-grid' }, h('div', { class: 'ld-fwrap' }, tbl), h('div', { class: 'st-pv' }, h('div', { class: 'muted small', text: 'Sample' }), stylePreview(st))))
+        box.appendChild(h('div', { class: 'help', text: 'Applied after every Load and Refresh (and after you drag a field, where WPS allows). Untick a box to leave that part as WPS makes it. Saved styles stay on this computer.' }))
     }
 
     function chosenKind() {
@@ -1120,6 +1267,9 @@
             const L = S.layoutDraft
             const any = Object.keys(L.fields || {}).length || ['form', 'repeat', 'subtotals', 'grand', 'blank'].some(x => L[x] && L[x] !== 'keep')
             if (any) q.pivotLayout = L; else delete q.pivotLayout
+        }
+        if (k === 'pivot' && S.styleDraft) {
+            if (IO.hasPivotStyle(S.styleDraft)) q.pivotStyle = S.styleDraft; else delete q.pivotStyle
         }
         S.dirty = true
         updateLoadSummary()

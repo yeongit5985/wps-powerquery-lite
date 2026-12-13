@@ -109,6 +109,8 @@
             }
         }
         this.pivots = []
+        this.widths = {}
+        this.borders = []
         this.PivotTables = function () {
             return { get Count() { return self.pivots.length }, Item(i) { return typeof i === 'number' ? self.pivots[i - 1] : self.pivots.find(p => p.Name === i) } }
         }
@@ -157,6 +159,10 @@
     Object.defineProperty(PivotTable.prototype, 'DataFields', {
         get() { const a = this.dataFields; return { get Count() { return a.length }, Item(i) { return a[i - 1] } } }
     })
+    // where the fake PivotTable sits: the test sets pt.box = { table: 'A3:F12', body: 'C5:F12' }
+    Object.defineProperty(PivotTable.prototype, 'TableRange1', { get() { return this.box ? this.ws.Range(this.box.table) : this.ws.Range(this.addr) } })
+    Object.defineProperty(PivotTable.prototype, 'DataBodyRange', { get() { if (!this.box) throw new Error('no data'); return this.ws.Range(this.box.body) } })
+    PivotTable.prototype.TableStyle2 = 'PivotStyleLight16'
     PivotTable.prototype.ChangePivotCache = function (pc) { this.cache = pc }
     PivotTable.prototype.RefreshTable = function () {
         this.refreshes++
@@ -229,8 +235,13 @@
         Column: { get() { return this.c1 } },
         Rows: { get() { return { Count: this.r2 - this.r1 + 1 } } },
         Columns: { get() { return { Count: this.c2 - this.c1 + 1, AutoFit() {} } } },
-        Font: { get() { return { set Bold(v) {} } } },
-        Interior: { get() { return { set Color(v) {} } } },
+        // formatting is kept per cell in cell.st so the tests can check it
+        Font: { get() { return styleProxy(this, ['Bold', 'Italic', 'Underline', 'Color', 'ColorIndex', 'Name', 'Size'], 'font') } },
+        Interior: { get() { return styleProxy(this, ['Color', 'ColorIndex', 'Pattern'], 'fill') } },
+        WrapText: { set(v) { this.eachCell(c => { c.st = c.st || {}; c.st.wrap = v }) }, get() { const c = this.ws.cells.get(this.r1 + ',' + this.c1); return !!(c && c.st && c.st.wrap) } },
+        VerticalAlignment: { set(v) { /* ignore */ }, get() { return -4160 } },
+        ColumnWidth: { set(v) { for (let c = this.c1; c <= this.c2; c++) this.ws.widths[c] = v }, get() { return this.ws.widths[this.c1] || 8.43 } },
+        Borders: { get() { const rng = this; const item = i => { const b = {}; Object.defineProperty(b, 'LineStyle', { set(v) { rng.ws.borders.push([rng.Address(), i, v]) } }); b.Weight = 2; return b }; return { Item: item } } },
         Value2: {
             get() {
                 const out = []
@@ -266,6 +277,30 @@
             set(v) { for (let r = this.r1; r <= Math.min(this.r2, this.r1 + 100000); r++) for (let c = this.c1; c <= this.c2; c++) this.ws.cell(r, c).fmt = v }
         }
     })
+    Rng.prototype.eachCell = function (fn) { for (let r = this.r1; r <= this.r2; r++) for (let c = this.c1; c <= this.c2; c++) fn(this.ws.cell(r, c)) }
+    // a cell style as the fake stores it: { fill, color, bold, italic, underline, font, size, wrap }
+    Rng.prototype.styleOf = function () { const c = this.ws.cells.get(this.r1 + ',' + this.c1); return (c && c.st) || {} }
+    function styleProxy(rng, props, kind) {
+        const o = {}
+        props.forEach(p => Object.defineProperty(o, p, {
+            get() { const st = rng.styleOf(); return st[kind + p] },
+            set(v) {
+                rng.eachCell(c => {
+                    c.st = c.st || {}
+                    c.st[kind + p] = v
+                    // simple names for the tests
+                    if (kind === 'fill' && p === 'Color') c.st.fill = v
+                    if (kind === 'fill' && p === 'ColorIndex' && v === -4142) delete c.st.fill
+                    if (kind === 'font' && p === 'Color') c.st.color = v
+                    if (kind === 'font' && p === 'ColorIndex' && v === -4105) delete c.st.color
+                    if (kind === 'font' && p === 'Bold') c.st.bold = v
+                    if (kind === 'font' && p === 'Italic') c.st.italic = v
+                    if (kind === 'font' && p === 'Underline') c.st.underline = v === 2
+                })
+            }
+        }))
+        return o
+    }
     Rng.prototype.Clear = function () {
         for (const k of Array.from(this.ws.cells.keys())) {
             const [r, c] = k.split(',').map(Number)
