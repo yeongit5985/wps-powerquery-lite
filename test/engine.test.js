@@ -380,4 +380,86 @@ t('every step type has a label, a summary and a default', () => {
     })
 })
 
+// ---------- v2.0.0 ----------
+
+t('2.0 append: smart matching of different column names + fixes by hand', () => {
+    const base = { columns: ['Section', 'PODIUM\n(Qty)', 'Description', 'Rate'], rows: [['A', 1, 'Wall', 10]], formats: [null, '0.00', null, null] }
+    const other = { columns: ['section ', 'PODIUM (Qty)', 'Desc', 'Unit Price', 'Remarks'], rows: [['B', 2, 'Slab', 20, 'x']], formats: [null, null, null, null, null] }
+    const plan = E.matchColumns(base.columns, other.columns, 'smart')
+    assert.deepStrictEqual(plan.map(p => p.to), ['Section', 'PODIUM\n(Qty)', 'Description', 'Rate', null])
+    assert.deepStrictEqual(plan.map(p => p.how), ['same', 'similar', 'similar', 'similar', 'new'])
+    const c = ctxOf({ other })
+    let r = E.applyStep(base, { type: 'append', sources: [{ type: 'query', name: 'other' }], matchBy: 'smart' }, c)
+    assert.deepStrictEqual(r.columns, ['Section', 'PODIUM\n(Qty)', 'Description', 'Rate', 'Remarks'])
+    assert.deepStrictEqual(r.rows[1], ['B', 2, 'Slab', 20, 'x'])
+    // old queries (no matchBy) keep matching by name only
+    r = E.applyStep(base, { type: 'append', sources: [{ type: 'query', name: 'other' }] }, c)
+    assert.strictEqual(r.columns.length, 8)
+    // by position
+    r = E.applyStep(base, { type: 'append', sources: [{ type: 'query', name: 'other' }], matchBy: 'position' }, c)
+    assert.deepStrictEqual(r.rows[1], ['B', 2, 'Slab', 20, 'x'])
+    assert.deepStrictEqual(r.columns, ['Section', 'PODIUM\n(Qty)', 'Description', 'Rate', 'Remarks'])
+    // fixes by hand: skip Remarks, Unit Price as a new column
+    r = E.applyStep(base, { type: 'append', sources: [{ type: 'query', name: 'other' }], matchBy: 'smart',
+        maps: [[{ from: 'Remarks', skip: true }, { from: 'Unit Price', to: '' }]] }, c)
+    assert.deepStrictEqual(r.columns, ['Section', 'PODIUM\n(Qty)', 'Description', 'Rate', 'Unit Price'])
+    assert.deepStrictEqual(r.rows[1], ['B', 2, 'Slab', null, 20])
+    assert.deepStrictEqual(E.suggestJoinKeys(['Order No', 'Qty'], ['Qty', 'order_no']), { left: 'Order No', right: 'order_no' })
+})
+
+t('2.0 remove / replace errors', () => {
+    const tb = { columns: ['A', 'B'], rows: [[1, '#N/A'], ['#DIV/0!', 2], [3, 4]], formats: [null, null] }
+    assert.deepStrictEqual(E.applyStep(tb, { type: 'errors', columns: [], mode: 'remove' }).rows, [[3, 4]])
+    assert.deepStrictEqual(E.applyStep(tb, { type: 'errors', columns: ['B'], mode: 'remove' }).rows, [['#DIV/0!', 2], [3, 4]])
+    assert.deepStrictEqual(E.applyStep(tb, { type: 'errors', columns: [], mode: 'replace', value: '0' }).rows, [[1, 0], [0, 2], [3, 4]])
+    assert.strictEqual(E.errorText(-2146826246), '#N/A')
+    assert.strictEqual(E.errorText(5), null)
+})
+
+t('2.0 if / then column', () => {
+    const s = { type: 'conditional', name: 'Size', rules: [
+        { column: 'Qty', op: 'ge', value: '5', output: 'Big' },
+        { column: 'Prod', op: 'eq', value: 'P2', output: 'Prod', outputCol: true }], elseValue: '0' }
+    const r = E.applyStep(sales, s)
+    assert.deepStrictEqual(r.rows.map(x => x[3]), [0, 'P2', 'Big', 0])
+    const r2 = E.applyStep(sales, { type: 'conditional', name: 'Q2', rules: [{ column: 'Qty', op: 'gt', value: 'ID', valueCol: true, output: 'yes' }], elseValue: 'no' })
+    assert.deepStrictEqual(r2.rows.map(x => x[3]), ['yes', 'no', 'yes', 'no'])
+    assert.throws(() => E.applyStep(sales, { type: 'conditional', name: 'Qty', rules: [{ column: 'Qty' }] }), /already exists/)
+})
+
+t('2.0 column profile', () => {
+    const tb = { columns: ['A', 'B'], rows: [[1, 'x'], [5, null], ['#N/A', 'y'], [5, 'x']], formats: [null, null] }
+    const p = E.profileTable(tb)
+    assert.deepStrictEqual([p[0].blanks, p[0].errors, p[0].distinct, p[0].min, p[0].max, p[0].numeric], [0, 1, 2, 1, 5, true])
+    assert.deepStrictEqual([p[1].blanks, p[1].distinct, p[1].min, p[1].max], [1, 2, 'x', 'y'])
+})
+
+t('2.0 CSV parsing', () => {
+    assert.deepStrictEqual(E.parseCSV('﻿a,b,c\r\n1,"x, y",007\n2,"say ""hi""",\n'),
+        [['a', 'b', 'c'], [1, 'x, y', '007'], [2, 'say "hi"', null]])
+    assert.deepStrictEqual(E.parseCSV('a;b\n1,5;2\n'), [['a', 'b'], ['1,5', 2]])
+    assert.deepStrictEqual(E.parseCSV('a\tb\n1\t2', 'TAB'), [['a', 'b'], [1, 2]])
+    assert.deepStrictEqual(E.parseCSV('"line\nbreak",2'), [['line\nbreak', 2]])
+})
+
+t('2.0 error help: plain words + one-click column fix', () => {
+    const step = { type: 'groupby', groupBy: ['Sectoin'], aggs: [{ name: 'Total', op: 'sum', column: 'Qty' }] }
+    let e = null
+    try { E.applyStep({ columns: ['Section', 'Qty'], rows: [], formats: [null, null] }, step) } catch (x) { e = x }
+    const h = E.explainError(e, step)
+    assert.ok(/renamed/.test(h.reason))
+    assert.deepStrictEqual(h.fixes[0], { label: 'Use "Section"', kind: 'column', from: 'Sectoin', to: 'Section' })
+    assert.strictEqual(E.replaceColumnRefs(step, 'Sectoin', 'Section'), 1)
+    assert.deepStrictEqual(step.groupBy, ['Section'])
+    const cs = { type: 'custom', name: 'Qty', formula: '=[qty]*2+[@Qty]' }
+    assert.strictEqual(E.replaceColumnRefs(cs, 'Qty', 'Amount'), 1)
+    assert.strictEqual(cs.formula, '=[Amount]*2+[@Amount]')
+    assert.strictEqual(cs.name, 'Qty')
+    const ren = { type: 'rename', from: 'Qty', to: 'Qty' }
+    E.replaceColumnRefs(ren, 'Qty', 'Q')
+    assert.deepStrictEqual(ren, { type: 'rename', from: 'Q', to: 'Qty' })
+    assert.ok(E.explainError(new Error('Sheet "Data" not found'), null).fixes[0].kind === 'source')
+    assert.ok(E.explainError(new Error('Rename: a column named "A" already exists'), { type: 'rename' }).fixes[0].value === 'A 2')
+})
+
 console.log(n + ' engine tests passed')
