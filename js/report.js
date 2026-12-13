@@ -537,8 +537,22 @@
             const tn = sp.topN[sp.rows[level]]
             const keep = tn ? parseInt(tn.n, 10) : 0
             if (keep > 0 && nodes.length > keep) {
-                const rest = nodes.slice(keep)
-                nodes = nodes.slice(0, keep)
+                // Top N = the N groups with the largest value (tn.by = which value, the first number value when not given).
+                // The groups that stay keep the order they are shown in. With no number value: the first N.
+                let rest
+                let by = parseInt(tn.by, 10)
+                if (!(by >= 0 && by < V)) { by = -1; for (let v = 0; v < V && by < 0; v++) if (!TEXT_OPS[sp.values[v].op]) by = v }
+                if (by >= 0) {
+                    const slot = (NG - 1) * V + by
+                    const rank = nodes.map((nd, i) => ({ nd: nd, i: i, x: isNum(nd.vals[slot]) ? nd.vals[slot] : -Infinity }))
+                    rank.sort((a, b) => (b.x - a.x) || (a.i - b.i))
+                    const stay = new Set(rank.slice(0, keep).map(d => d.nd))
+                    rest = nodes.filter(nd => !stay.has(nd))
+                    nodes = nodes.filter(nd => stay.has(nd))
+                } else {
+                    rest = nodes.slice(keep)
+                    nodes = nodes.slice(0, keep)
+                }
                 if (tn.others) {
                     const all = gather(rest)
                     const o = { level: level, raw: 'Others', label: 'Others', rows: all, others: true }
@@ -799,7 +813,8 @@
         const out = []
         const lastC = rep.cols - 1, L = rep.labelCols, n = rep.rows
         const lv = st.levels || []
-        const level = k => lv[Math.min(k, lv.length - 1)]
+        // the quiet default look: headings are bold, the innermost row field (the items) is plain
+        const level = k => (st === DEFAULT_STYLE && k >= rep.rowFields - 1 && rep.rowFields > 1 ? null : lv[Math.min(k, lv.length - 1)])
         const kinds = rep.rowKinds
         // runs of rows with the same part
         const runs = (partOf, c1, c2) => {
