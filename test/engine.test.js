@@ -117,7 +117,8 @@ t('promote / demote / remove top rows', () => {
     // promote again gives back the same table
     assert.deepStrictEqual(E.applyStep(d, { type: 'promote' }).columns, p.columns)
     assert.throws(() => E.applyStep(raw, { type: 'skiptop', count: 'x' }), /how many rows/)
-    assert.throws(() => E.applyStep({ columns: ['A'], rows: [], formats: [null] }, { type: 'promote' }), /no rows/)
+    // (tester bug 25: an empty table stays an empty table, it is not an error)
+    assert.deepStrictEqual(E.applyStep({ columns: ['A'], rows: [], formats: [null] }, { type: 'promote' }), { columns: ['A'], rows: [], formats: [null] })
 })
 
 t('sum across columns: formula, live at the end, values in the middle', () => {

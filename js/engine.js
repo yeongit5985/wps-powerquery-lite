@@ -37,13 +37,17 @@
 
     function emptyTable() { return { columns: [], rows: [], formats: [] } }
 
-    function findColumn(columns, name) {
+    function findColumn(columns, name, exact) {
         if (name === null || name === undefined) return -1
         const n = String(name).trim()
         let i = columns.indexOf(n)
         if (i >= 0) return i
         const low = n.toLowerCase()
         for (i = 0; i < columns.length; i++) if (String(columns[i]).toLowerCase() === low) return i
+        if (exact) return -1 // column matching in Append and new column names: as before
+        // "PODIUM (Qty)" typed with a space also finds "PODIUM\n(Qty)": every run of white space counts as one space
+        const flat = low.replace(/\s+/g, ' ')
+        for (i = 0; i < columns.length; i++) if (String(columns[i]).trim().toLowerCase().replace(/\s+/g, ' ') === flat) return i
         return -1
     }
 
@@ -73,7 +77,8 @@
         ['qty', 'quantity', 'quan', 'qnty', 'qtty'], ['desc', 'description', 'descr', 'details'], ['amt', 'amount'],
         ['no', 'number', 'num', 'nos', 'nbr'], ['uom', 'unit', 'units', 'unitofmeasure'], ['rate', 'unitrate', 'unitprice', 'price'],
         ['ref', 'reference', 'refno'], ['loc', 'location'], ['dept', 'department'], ['cat', 'category'], ['dt', 'date'],
-        ['remark', 'remarks', 'note', 'notes', 'comment', 'comments'], ['id', 'code', 'itemcode', 'itemid', 'itemno'],
+        ['remark', 'remarks', 'note', 'notes', 'comment', 'comments'], ['id', 'code', 'itemcode', 'itemid'],
+        ['item', 'itemno', 'itemnumber', 'itemnum', 'itemnbr'],
         ['total', 'sum', 'grandtotal'], ['name', 'title'], ['sect', 'section'], ['lvl', 'level', 'floor']
     ]
     function canonKey(key) {
@@ -102,11 +107,30 @@
         }
         return prev[n]
     }
+    // "Item No" -> ['item', 'no']
+    function nameWords(name) {
+        return String(name === null || name === undefined ? '' : name).toLowerCase().split(/[^a-z0-9\u00c0-\uffff]+/).filter(Boolean)
+    }
+    const NUMBER_WORDS = ['no', 'number', 'num', 'nos', 'nbr']
+    // "Item" and "Item No" (the same words, plus only a word like No / Number) are the same thing
+    function sharedWords(a, b) {
+        let wa = nameWords(a), wb = nameWords(b)
+        if (wa.length > wb.length) { const x = wa; wa = wb; wb = x }
+        if (!wa.length || wb.length !== wa.length + 1) return false
+        const rest = wb.slice()
+        for (let i = 0; i < wa.length; i++) {
+            const k = rest.indexOf(wa[i])
+            if (k < 0) return false
+            rest.splice(k, 1)
+        }
+        return NUMBER_WORDS.indexOf(rest[0]) >= 0
+    }
     // 0..1, 1 = same name after cleaning
     function nameSimilarity(a, b) {
         const ka = colKey(a), kb = colKey(b)
         if (!ka || !kb) return 0
         if (ka === kb) return 1
+        if (sharedWords(a, b)) return 0.97 // a shared word beats a synonym ("item no" goes to "Item", not to "Code")
         if (canonKey(ka) === canonKey(kb)) return 0.95
         // small typing differences only ("Sectoin" = "Section"); short names must match exactly or by synonym
         if (Math.min(ka.length, kb.length) < 5) return 0
@@ -134,7 +158,7 @@
             return res
         }
         res.forEach(r => {
-            const i = findColumn(baseCols, r.from)
+            const i = findColumn(baseCols, r.from, true)
             if (i >= 0) { r.to = baseCols[i]; r.how = 'same'; used[i] = true }
         })
         if (by === 'name') return res
@@ -171,7 +195,7 @@
 
     function uniqueName(existing, wanted) {
         let name = wanted, k = 2
-        while (findColumn(existing, name) >= 0) name = wanted + '_' + (k++)
+        while (findColumn(existing, name, true) >= 0) name = wanted + '_' + (k++)
         return name
     }
 
@@ -293,7 +317,7 @@
      */
     function translateFormula(formula, columns, startCol, row) {
         let f = String(formula === null || formula === undefined ? '' : formula).trim()
-        if (!f) throw err('Formula is empty')
+        if (!f || /^=\s*$/.test(f)) throw err('Formula is empty')
         if (f[0] !== '=') f = '=' + f
         let out = ''
         const used = []
@@ -793,6 +817,12 @@
         return out
     }
 
+    function sumOf(nums) {
+        let s = 0
+        for (let i = 0; i < nums.length; i++) s += nums[i]
+        return s
+    }
+
     function aggregate(list, agg) {
         const vals = list.filter(v => !isBlank(v))
         switch (agg) {
@@ -801,13 +831,18 @@
             case 'first': return vals.length ? vals[0] : null
             case 'join': return vals.length ? vals.map(String).join(', ') : null
         }
-        const nums = vals.map(toNum).filter(n => n !== null)
+        // text numbers count too ("1,200.50", "RM 50"); TRUE / FALSE, errors and other text do not
+        const nums = []
+        for (let i = 0; i < vals.length; i++) {
+            const n = typeof vals[i] === 'boolean' ? null : parseNumberLoose(vals[i])
+            if (n !== null) nums.push(n)
+        }
         if (!nums.length) return null
         switch (agg) {
-            case 'sum': return nums.reduce((a, b) => a + b, 0)
-            case 'avg': return nums.reduce((a, b) => a + b, 0) / nums.length
-            case 'min': return Math.min.apply(null, nums)
-            case 'max': return Math.max.apply(null, nums)
+            case 'sum': return cleanNum(sumOf(nums))
+            case 'avg': return cleanNum(sumOf(nums)) / nums.length
+            case 'min': return nums.reduce((a, b) => (b < a ? b : a), nums[0])
+            case 'max': return nums.reduce((a, b) => (b > a ? b : a), nums[0])
         }
         throw err('Pivot: unknown summary ' + agg)
     }
@@ -831,7 +866,7 @@
         const heads = [], headIdx = new Map()
         t.rows.forEach(r => {
             const k = normKey(r[pi], false)
-            if (!headIdx.has(k)) { headIdx.set(k, heads.length); heads.push(isBlank(r[pi]) ? '(blank)' : String(r[pi]).trim()) }
+            if (!headIdx.has(k)) { headIdx.set(k, heads.length); heads.push(isBlank(r[pi]) ? '(blank)' : (textOf(r[pi], t.formats[pi]).trim() || '(blank)')) }
         })
         if (heads.length > 2000) throw err('Pivot: too many new columns (' + heads.length + '). Pick a column with fewer different values.')
 
@@ -861,7 +896,7 @@
             formats.push(agg === 'join' ? null : vf)
             rows.forEach(r => {
                 const nums = r.slice(gi.length).map(toNum).filter(n => n !== null)
-                r.push(nums.length ? nums.reduce((a, b) => a + b, 0) : null)
+                r.push(nums.length ? cleanNum(sumOf(nums)) : null)
             })
         }
         return { columns, rows, formats }
@@ -900,8 +935,8 @@
 
     // First data row becomes the header row.
     function stepPromote(t) {
-        if (!t.rows.length) throw err('Use first row as headers: the table has no rows')
-        const first = t.rows[0].map(v => (typeof v === 'number' ? String(Math.round(v * 1e10) / 1e10) : v))
+        if (!t.rows.length) return cloneTable(t) // nothing to use: the table stays empty (no error, so later steps still open)
+        const first = t.rows[0].map((v, i) => (typeof v === 'number' || typeof v === 'boolean' ? textOf(v, t.formats[i]) : v))
         const out = cloneTable(t)
         out.columns = makeHeaders(first)
         out.rows = out.rows.slice(1)
@@ -970,20 +1005,37 @@
         if (typeof v === 'number') return isFinite(v) ? v : null
         if (typeof v === 'boolean') return v ? 1 : 0
         if (isBlank(v)) return null
-        let s = String(v).trim().replace(/[\s ]/g, '')
-        let neg = false, pct = false
-        if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1) }
-        if (/%$/.test(s)) { pct = true; s = s.slice(0, -1) }
-        s = s.replace(/^(RM|MYR|USD|SGD|EUR|GBP|US\$|S\$|\$|€|£|¥|₹)(?=[-+]?[\d.])/i, '') // currency in front
-        if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s.replace(/^[-+]/, ''))) s = s.replace(/,/g, '')
-        let n = toNum(s)
+        let s = String(v).replace(/ /g, ' ').trim()
+        let neg = false, pct = false, sign = ''
+        if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1).trim() }
+        if (/%$/.test(s)) { pct = true; s = s.slice(0, -1).trim() }
+        let m = /^([-+])\s*/.exec(s) // a sign may come before the currency ("-RM 50") ...
+        if (m) { sign = m[1]; s = s.slice(m[0].length) }
+        m = /^(RM|MYR|USD|SGD|EUR|GBP|US\$|S\$|\$|€|£|¥|₹)\s*(?=[-+]?\s*[\d.])/i.exec(s) // currency in front
+        if (m) s = s.slice(m[0].length)
+        if (!sign && (m = /^([-+])\s*/.exec(s))) { sign = m[1]; s = s.slice(m[0].length) } // ... or after it ("RM -50")
+        if (/\s/.test(s)) {
+            // spaces inside the digits: only as a 1 000 separator. "+60 12" is a phone number, not 6012
+            if (!/^\d{1,3}( \d{3})+(\.\d*)?$/.test(s)) return null
+            s = s.replace(/ /g, '')
+        }
+        if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s)) s = s.replace(/,/g, '')
+        if (/^[-+]/.test(s)) return null
+        let n = toNum(sign + s)
         if (n === null) return null
         if (neg) n = -n
         if (pct) n = cleanNum(n / 100)
         return n
     }
 
-    const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 }
+    const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
+        mac: 3, mei: 5, ogo: 8, okt: 10, dis: 12 } // Malay: Mac, Mei, Ogos, Oktober, Disember (looked up by the first 3 letters)
+
+    // 20241231 -> date serial (only for 1900-01-01 .. 2099-12-31, so real serial numbers are never taken for this)
+    function ymdSerial(n) {
+        if (!(n >= 19000101 && n <= 20991231) || n !== Math.floor(n)) return null
+        return dateSerial(Math.floor(n / 10000), Math.floor(n / 100) % 100, n % 100)
+    }
 
     function dateSerial(y, m, d) {
         if (y < 100) y += y < 50 ? 2000 : 1900
@@ -1000,9 +1052,13 @@
      * Understands 2024-12-31, 31/12/2024, 31.12.24, 31-Dec-2024, 31 December 2024, Dec 31, 2024.
      */
     function parseDate(v, order) {
-        if (typeof v === 'number') return isFinite(v) && v > 0 ? Math.floor(v) : null
+        if (typeof v === 'number') {
+            if (v >= 19000101 && v <= 20991231) return ymdSerial(v) // a date typed as the number 20241231
+            return isFinite(v) && v > 0 ? Math.floor(v) : null
+        }
         if (isBlank(v) || typeof v !== 'string') return null
         const s = v.trim().replace(/\s+\d{1,2}:\d{2}(:\d{2})?(\s*[ap]m)?$/i, '') // a time part is ignored
+        if (/^\d{8}$/.test(s)) return ymdSerial(+s)
         let m = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/.exec(s)
         if (m) return dateSerial(+m[1], +m[2], +m[3])
         m = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2}|\d{4})$/.exec(s)
@@ -1063,7 +1119,7 @@
         })
         const groups = [], index = new Map()
         t.rows.forEach(r => {
-            const k = rowKey(r, gi, false)
+            const k = rowKey(r, gi, !!s.ignoreCase) // ignoreCase: "M2" and "m2" are one group (shown as the first one found)
             let g = index.get(k)
             if (g === undefined) { g = groups.length; index.set(k, g); groups.push({ keys: gi.map(i => r[i]), rows: [] }) }
             groups[g].rows.push(r)
@@ -1305,6 +1361,25 @@
             t.rows.forEach(r => { if (!isBlank(r[i]) && convertValue(r[i], t.formats[i], s) === null) bad++ })
         })
         return bad
+    }
+
+    // The filled cells that cannot be changed, as [row index, column index] (at most "max"), for "Show these rows".
+    function changeTypeBadCells(t, s, max) {
+        const out = []
+        if (!t || !TYPES[s.to]) return out
+        const idx = []
+        ;(s.columns || []).forEach(c => { const i = findColumn(t.columns, c); if (i >= 0 && idx.indexOf(i) < 0) idx.push(i) })
+        for (let k = 0; k < t.rows.length; k++) {
+            const r = t.rows[k]
+            for (let j = 0; j < idx.length; j++) {
+                const i = idx[j]
+                if (!isBlank(r[i]) && convertValue(r[i], t.formats[i], s) === null) {
+                    out.push([k, i])
+                    if (max && out.length >= max) return out
+                }
+            }
+        }
+        return out
     }
 
     function stepChangeType(t, s) {
@@ -1702,7 +1777,7 @@
 
     // --- Transpose ---
 
-    function headerText(v) { return typeof v === 'number' ? numText(v) : v }
+    function headerText(v, fmt) { return typeof v === 'number' || typeof v === 'boolean' ? textOf(v, fmt) : v }
 
     function stepTranspose(t, s) {
         if (!t.columns.length) return cloneTable(t)
@@ -1710,7 +1785,7 @@
         if (s.useNames !== false) {
             // like: headers to first row -> transpose -> first row to headers
             if (t.rows.length > 5000) throw err('Transpose: too many rows (' + t.rows.length + ') to become columns')
-            columns = makeHeaders([t.columns[0]].concat(t.rows.map(r => headerText(r[0]))))
+            columns = makeHeaders([t.columns[0]].concat(t.rows.map(r => headerText(r[0], t.formats[0]))))
             rows = t.columns.slice(1).map((c, j) => [c].concat(t.rows.map(r => r[j + 1])))
         } else {
             if (t.rows.length > 5000) throw err('Transpose: too many rows (' + t.rows.length + ') to become columns')
@@ -1803,8 +1878,10 @@
             r.push(v === undefined ? null : v)
         })
         // a copied column keeps its number format when every rule copies the same column
+        // (results typed as a value must be blank: a typed number or text has no date / money format)
         const copied = plan.map(p => p.outCol).concat([elseCol]).filter(c => c >= 0)
-        if (copied.length && copied.every(c => c === copied[0]) && plan.every(p => p.outCol >= 0) && elseCol >= 0) out.formats[out.columns.length - 1] = t.formats[copied[0]] || null
+        const typedBlank = plan.every(p => p.outCol >= 0 || isBlank(p.output)) && (elseCol >= 0 || isBlank(elseVal))
+        if (copied.length && copied.every(c => c === copied[0]) && typedBlank) out.formats[out.columns.length - 1] = t.formats[copied[0]] || null
         return out
     }
 
@@ -1812,21 +1889,31 @@
 
     function profileColumn(t, i) {
         let blanks = 0, errors = 0, nums = 0, min = null, max = null, nmin = null, nmax = null
-        const seen = new Set()
-        t.rows.forEach(r => {
-            const v = r[i]
-            if (isBlank(v) || (typeof v === 'string' && v.trim() === '')) { blanks++; return }
-            if (isErrorValue(v)) { errors++; return }
-            seen.add(typeof v === 'string' ? 's:' + v : 'v:' + String(v))
+        // numbers and other values are counted apart (the number 1 and the text "1" are two values)
+        const seenNum = new Set(), seenOther = new Set()
+        const rows = t.rows
+        for (let k = 0; k < rows.length; k++) {
+            const v = rows[k][i]
+            if (v === null || v === undefined || v === '') { blanks++; continue }
             if (typeof v === 'number') {
+                seenNum.add(v)
                 nums++
                 if (nmin === null || v < nmin) nmin = v
                 if (nmax === null || v > nmax) nmax = v
-            } else {
-                if (min === null || compare(v, min) < 0) min = v
-                if (max === null || compare(v, max) > 0) max = v
+                continue
             }
+            if (typeof v === 'string') {
+                if (v.charCodeAt(0) <= 32 && v.trim() === '') { blanks++; continue }
+                if (v.charCodeAt(0) === 35 && isErrorValue(v)) { errors++; continue }
+            }
+            seenOther.add(v)
+        }
+        // smallest / largest text: each different value is compared once, in the order it was first seen
+        seenOther.forEach(v => {
+            if (min === null || compare(v, min) < 0) min = v
+            if (max === null || compare(v, max) > 0) max = v
         })
+        const seen = { size: seenNum.size + seenOther.size }
         const filled = t.rows.length - blanks - errors
         const numeric = filled > 0 && nums === filled
         return {
@@ -1842,7 +1929,15 @@
         const line = String(text).split(/\r?\n/).filter(l => l.trim() !== '').slice(0, 5)
         let best = ',', bestScore = 0
         ;[',', ';', '\t', '|'].forEach(d => {
-            const counts = line.map(l => l.split(d).length - 1)
+            // delimiters inside "quotes" do not count
+            const counts = line.map(l => {
+                let n = 0, q = false
+                for (let i = 0; i < l.length; i++) {
+                    if (l[i] === '"') q = !q
+                    else if (!q && l[i] === d) n++
+                }
+                return n
+            })
             if (!counts.length || !counts[0]) return
             const same = counts.every(c => c === counts[0])
             const score = counts[0] * (same ? 2 : 1)
@@ -1856,7 +1951,9 @@
         const d = delimiter && delimiter !== 'auto' ? (delimiter === 'TAB' ? '\t' : delimiter) : detectDelimiter(text)
         const rows = []
         let row = [], cell = '', q = false, quoted = false, i = 0
-        const pushCell = () => { row.push(quoted ? cell : autoType(cell)); cell = ''; quoted = false }
+        // a number with spaces around it (" 12") is still a number; quoted cells stay text
+        const unquoted = c => { const n = autoType(c.trim()); return typeof n === 'number' ? n : autoType(c) }
+        const pushCell = () => { row.push(quoted ? cell : unquoted(cell)); cell = ''; quoted = false }
         while (i < text.length) {
             const ch = text[i]
             if (q) {
@@ -1911,11 +2008,50 @@
         })
         if (step.type === 'conditional' && step.elseCol) fixKey(step, 'elseValue')
         if (typeof step.formula === 'string') {
-            const esc = String(from).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-            const nv = step.formula.replace(new RegExp('\\[(@?)\\s*' + esc + '\\s*\\]', 'gi'), (m, at) => '[' + at + to + ']')
+            const nv = replaceFormulaRefs(step.formula, from, to)
             if (nv !== step.formula) { step.formula = nv; n++ }
         }
         return n
+    }
+
+    // [from] -> [to] in a formula, read the same way as translateFormula: text in quotes and Name[...] are left alone.
+    function replaceFormulaRefs(f, from, to) {
+        const want = String(from).trim().toLowerCase().replace(/\s+/g, ' ')
+        let out = '', i = 0
+        f = String(f)
+        while (i < f.length) {
+            const ch = f[i]
+            if (ch === '"' || ch === "'") {
+                let j = i + 1
+                while (j < f.length) {
+                    if (f[j] === ch) { if (f[j + 1] === ch) { j += 2; continue } break }
+                    j++
+                }
+                out += f.slice(i, j + 1)
+                i = j + 1
+                continue
+            }
+            if (ch === '[') {
+                const prev = out.length ? out[out.length - 1] : ''
+                let j = -1
+                if (/[A-Za-z0-9_.\]]/.test(prev)) { try { j = skipBrackets(f, i) } catch (e) { j = -1 } } // structured reference: keep
+                else {
+                    j = f.indexOf(']', i + 1)
+                    if (j >= 0) {
+                        let name = f.slice(i + 1, j).trim(), at = ''
+                        if (name[0] === '@') { at = '@'; name = name.slice(1).trim() }
+                        if (name.toLowerCase().replace(/\s+/g, ' ') === want) { out += '[' + at + to + ']'; i = j + 1; continue }
+                    }
+                }
+                if (j < 0) { out += f.slice(i); break } // broken brackets: leave the rest as typed
+                out += f.slice(i, j + 1)
+                i = j + 1
+                continue
+            }
+            out += ch
+            i++
+        }
+        return out
     }
 
     /*
@@ -1941,14 +2077,19 @@
             res.reason = 'The new column name "' + m[1] + '" is already used. Two columns cannot have the same name.'
             const key = step && step.type === 'rename' ? 'to' : 'name'
             res.fixes.push({ label: 'Call it "' + m[1] + ' 2"', kind: 'rename', key: key, value: m[1] + ' 2' })
-        } else if (/pick a column|tick at least one|pick the second table|pick at least one|pick matching key|pick a type|type the new name|give the new column a name/i.test(msg)) {
-            res.reason = 'This step is not finished yet: ' + msg.replace(/^[^:]*:\s*/, '') + '.'
+        } else if (/^Pick a (sheet|table|named range|query|file)$/.test(msg)) {
+            res.reason = 'The source is not chosen yet: ' + msg.charAt(0).toLowerCase() + msg.slice(1) + '.'
+            res.fixes.push({ label: 'Choose the source', kind: 'source' })
+        } else if (/(^|: )(pick a column|tick at least|pick the second table|pick at least one|pick matching key|pick a type|pick the columns|type the new name|give the new column a name)/.test(msg) || /^Formula is empty$/.test(msg)) {
+            // (only at the start of the message: "Pivot: too many new columns. Pick a column with fewer…" is not this)
+            res.reason = 'This step is not finished yet: ' + (/^Formula is empty$/.test(msg) ? 'type a formula' : msg.replace(/^[^:]*:\s*/, '')) + '.'
             res.fixes.push({ label: 'Open the step settings', kind: 'form' })
         } else if (/formula/i.test(msg)) {
             res.reason = 'The formula has a mistake: ' + msg + '. Check the brackets and quotes, and use [Column Name] for columns.'
             res.fixes.push({ label: 'Edit the formula', kind: 'form' })
         } else if (/query .*(loop|itself|circular)/i.test(msg)) {
             res.reason = 'Queries use each other in a circle, so none of them can finish. ' + msg
+            res.fixes.push({ label: 'Choose another source', kind: 'source' })
         }
         if (step) res.fixes.push({ label: 'Turn this step off', kind: 'disable' })
         return res
@@ -2032,7 +2173,7 @@
         tableFrom2D, leadingBlankRows, toNum, compare, normKey, isoDateToSerial,
         translateFormula, formulaColumns, sourceLabel, sourceShortName,
         STEP_LABELS, JOIN_KINDS, FILTER_OPS, AGGS, ROW_OPS, ROW_OP_LABELS, asCustom, isFormulaStep, stepSummary, newStep, applyStep, runSteps,
-        GROUP_OPS, TEXT_OPS, TYPES, EXTRACT_OPS, MATH_OPS, KEEP_MODES, groupAggName, changeTypeFailures,
+        GROUP_OPS, TEXT_OPS, TYPES, EXTRACT_OPS, MATH_OPS, KEEP_MODES, groupAggName, changeTypeFailures, changeTypeBadCells,
         NUM_CATS, NUM_CAT_HELP, DATE_FORMATS, TIME_FORMATS, FRACTION_FORMATS, NEGATIVES, numFormatCode, formatSample,
         textOf, autoType, parseNumberLoose,
         colKey, nameSimilarity, closestColumns, matchColumns, appendPlan, suggestJoinKeys, isErrorValue, errorText,

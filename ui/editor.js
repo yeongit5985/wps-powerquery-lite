@@ -99,7 +99,9 @@
         })
         if (!found && value) s.appendChild(h('option', { value: value, text: value + ' (missing)' }))
         s.value = value === undefined || value === null ? '' : value
-        s.addEventListener('change', () => onChange(s.value))
+        const tip = () => { const o = s.options[s.selectedIndex]; s.title = o && s.value !== '' ? o.textContent : '' }
+        tip()
+        s.addEventListener('change', () => { tip(); onChange(s.value) })
         return s
     }
 
@@ -155,6 +157,22 @@
         return t ? t.columns : []
     }
 
+    // "PODIUM\n(Qty)" is shown as "PODIUM (Qty)" (tooltips keep the real name)
+    function flatName(c) { return String(c).replace(/\s*[\r\n]+\s*/g, ' ') }
+
+    // Facts about a table that take time to work out (profile, number columns): worked out once per table, then kept.
+    const INFO = typeof WeakMap === 'function' ? new WeakMap() : null
+    function tableInfo(t) {
+        if (!INFO || !t) return {}
+        let i = INFO.get(t)
+        if (!i) { i = {}; INFO.set(t, i) }
+        return i
+    }
+    function profileOf(t) {
+        const i = tableInfo(t)
+        return i.profile || (i.profile = E.profileTable(t))
+    }
+
     function tryResolve(spec) {
         if (!spec || !S.res) return { table: null, error: null }
         try { return { table: S.res.ctx.resolveSource(spec), error: null } } catch (e) { return { table: null, error: e.message } }
@@ -171,7 +189,8 @@
             recordHistory()
             recompute()
             if (redraw) renderForm()
-        }, full ? 0 : 450)
+        }, full ? 0 : (S.lastMs !== undefined && S.lastMs < 80 ? 250 : 450)) // a quick preview follows the typing sooner
+        S.flashNext = true // the preview may scroll to the column this change made
         setSaveChip()
     }
 
@@ -192,7 +211,8 @@
         }))
         const book = wb()
         if (spec.type === 'range') {
-            w.appendChild(selectEl(IO.listSheets(book), spec.sheet, v => { spec.sheet = v; onChange(true) }, '(pick a sheet)'))
+            // another sheet: the old range address does not belong to it
+            w.appendChild(selectEl(IO.listSheets(book), spec.sheet, v => { spec.sheet = v; spec.address = ''; onChange(true) }, '(pick a sheet)'))
             w.appendChild(textEl(spec.address, v => { spec.address = v.trim(); onChange(false) },
                 { placeholder: 'All data', title: 'Range like A1:F200. Leave empty to use all used cells of the sheet.' }))
             w.appendChild(h('button', {
@@ -212,9 +232,10 @@
         } else if (spec.type === 'name') {
             w.appendChild(selectEl(IO.listNames(book), spec.name, v => { spec.name = v; onChange(true) }, '(pick a name)'))
         } else if (spec.type === 'query') {
-            // hide queries that use this one (that would make a loop)
+            // hide queries that use this one, also through other queries (that would make a loop)
             const me = String(S.query.name).toLowerCase(), orig = String(S.originalName).toLowerCase()
-            const ok = S.queries.filter(q => !R.usesQuery(q, S.query.name) && !(orig && R.usesQuery(q, S.originalName)) &&
+            const users = R.dependents(S.queries, S.query.name).concat(orig ? R.dependents(S.queries, S.originalName) : []).map(n => String(n).toLowerCase())
+            const ok = S.queries.filter(q => users.indexOf(String(q.name).toLowerCase()) < 0 &&
                 String(q.name).toLowerCase() !== me).map(q => q.name)
             w.appendChild(selectEl(ok, spec.name, v => { spec.name = v; onChange(true) }, '(pick a query)'))
         } else if (spec.type === 'csv' || spec.type === 'file') {
@@ -289,15 +310,20 @@
 
     // ---------- column check list (choose / dedupe / unpivot / group by / merge columns) ----------
 
+    // opts.reorder: arrows to change the order. opts.numbers: the number columns (adds a "Numbers" link).
+    // A list of more than 8 columns is taller and has a box to find a column by part of its name.
     function checkList(allCols, chosen, onChange, opts) {
         opts = opts || {}
-        const box = h('div', { class: 'checklist' })
+        const big = allCols.length > 8
+        const box = h('div', { class: 'checklist' + (big ? ' tall' : '') })
+        const rows = []
         // order: chosen (in their order) first when ordering is allowed, then the rest
         let order = allCols.slice()
         if (opts.reorder) order = chosen.filter(c => allCols.indexOf(c) >= 0).concat(allCols.filter(c => chosen.indexOf(c) < 0))
         order.forEach(c => {
             const on = chosen.indexOf(c) >= 0
-            const row = h('div', { class: 'ci' })
+            const row = h('div', { class: 'ci', 'data-col': c })
+            rows.push([c, row])
             const cb = h('input', { type: 'checkbox', checked: on })
             cb.addEventListener('change', () => {
                 let next = chosen.filter(x => x !== c)
@@ -309,7 +335,7 @@
                 onChange(next)
             })
             row.appendChild(cb)
-            row.appendChild(h('span', { class: 'nm', text: c }))
+            row.appendChild(h('span', { class: 'nm', text: flatName(c), title: c }))
             if (opts.reorder && on) {
                 const i = chosen.indexOf(c)
                 row.appendChild(h('button', { text: '↑', title: 'Move up', disabled: i === 0, onclick: () => { const n = chosen.slice(); n.splice(i, 1); n.splice(i - 1, 0, c); onChange(n) } }))
@@ -318,18 +344,98 @@
             box.appendChild(row)
         })
         if (!allCols.length) box.appendChild(h('div', { class: 'muted', text: 'No columns (fix the steps above first).' }))
-        const tools = h('div', { class: 'row small' },
-            h('button', { class: 'link', text: 'All', onclick: () => onChange(allCols.slice()) }),
-            h('button', { class: 'link', text: 'None', onclick: () => onChange([]) }))
-        return h('div', null, box, tools)
+        // find box: hides the rows that do not have the typed text. All / None then work on the rows shown.
+        let find = null
+        const noHit = h('div', { class: 'muted hidden', text: 'No column has this text.' })
+        const shown = () => {
+            const q = find ? find.value.trim().toLowerCase() : ''
+            return q ? allCols.filter(c => flatName(c).toLowerCase().indexOf(q) >= 0) : null
+        }
+        const applyFind = () => {
+            const vis = shown()
+            rows.forEach(r => r[1].classList.toggle('hidden', !!vis && vis.indexOf(r[0]) < 0))
+            noHit.classList.toggle('hidden', !vis || vis.length > 0)
+        }
+        if (big) {
+            find = h('input', { type: 'text', class: 'cl-find', placeholder: 'Find a column…', spellcheck: 'false', 'aria-label': 'Find a column in this list',
+                title: 'Type part of a column name. All / None then tick only the columns shown.' })
+            find.addEventListener('input', applyFind)
+            find.addEventListener('keydown', ev => { if (ev.key === 'Escape' && find.value) { ev.stopPropagation(); find.value = ''; applyFind() } })
+            find.pqApply = applyFind
+            box.appendChild(noHit)
+        }
+        const merged = more => (opts.reorder ? chosen.concat(more.filter(c => chosen.indexOf(c) < 0)) : allCols.filter(c => chosen.indexOf(c) >= 0 || more.indexOf(c) >= 0))
+        const nums = (opts.numbers || []).filter(c => allCols.indexOf(c) >= 0)
+        const tools = h('div', { class: 'row small cl-tools' },
+            h('button', { class: 'link', text: 'All', title: 'Tick all columns (when you typed in the find box: all columns shown)', onclick: () => { const vis = shown(); onChange(vis ? merged(vis) : allCols.slice()) } }),
+            h('button', { class: 'link', text: 'None', title: 'Untick all columns (when you typed in the find box: the columns shown)', onclick: () => { const vis = shown(); onChange(vis ? chosen.filter(c => vis.indexOf(c) < 0) : []) } }),
+            nums.length ? h('button', { class: 'link', text: 'Numbers', title: 'Tick the ' + nums.length + ' column(s) that have numbers in them, and no others', onclick: () => onChange(nums.slice()) }) : null)
+        return h('div', { class: 'cl-wrap' }, find, box, tools)
+    }
+
+    // Bug fix: a redraw of the same form keeps the scroll positions, the text in the find boxes and the focus.
+    const FOCUSABLE = 'input, select, textarea, button'
+    function formKey() {
+        const step = S.sel > 0 ? S.query.steps[S.sel - 1] : null
+        return S.sel + ':' + (step ? step.type : 'source')
+    }
+    function upTo(el, cls, stop) {
+        while (el && el !== stop) { if (el.classList && el.classList.contains(cls)) return el; el = el.parentNode }
+        return null
+    }
+    function formKeep(f) {
+        const keep = { key: S.formKey, top: f.scrollTop, lists: [], focus: null }
+        const wraps = Array.prototype.slice.call(f.querySelectorAll('.cl-wrap'))
+        wraps.forEach(w => {
+            const box = w.querySelector('.checklist'), find = w.querySelector('.cl-find')
+            keep.lists.push({ top: box ? box.scrollTop : 0, find: find ? find.value : '' })
+        })
+        const a = document.activeElement
+        if (a && a !== f && f.contains(a)) {
+            const row = upTo(a, 'ci', f), wrap = upTo(a, 'cl-wrap', f)
+            keep.focus = {
+                index: Array.prototype.indexOf.call(f.querySelectorAll(FOCUSABLE), a), tag: a.tagName, type: a.type || '',
+                list: wrap ? wraps.indexOf(wrap) : -1, col: row ? row.getAttribute('data-col') : null, text: a.tagName === 'BUTTON' ? a.textContent : ''
+            }
+            try { if (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && a.type === 'text')) { keep.focus.start = a.selectionStart; keep.focus.end = a.selectionEnd } } catch (e) { /* ignore */ }
+        }
+        return keep
+    }
+    function formRestore(f, keep) {
+        S.formKey = formKey()
+        if (!keep || keep.key !== S.formKey) return
+        const wraps = Array.prototype.slice.call(f.querySelectorAll('.cl-wrap'))
+        wraps.forEach((w, i) => {
+            const o = keep.lists[i]
+            if (!o) return
+            const box = w.querySelector('.checklist'), find = w.querySelector('.cl-find')
+            if (find && o.find) { find.value = o.find; find.pqApply() }
+            if (box) box.scrollTop = o.top
+        })
+        f.scrollTop = keep.top
+        const fo = keep.focus
+        if (!fo) return
+        let el = null
+        if (fo.col !== null && fo.list >= 0 && wraps[fo.list]) {
+            // a tick box (or its arrows) in a list: the same column, wherever it is now
+            const row = Array.prototype.filter.call(wraps[fo.list].querySelectorAll('.ci'), r => r.getAttribute('data-col') === fo.col)[0]
+            if (row) el = Array.prototype.filter.call(row.querySelectorAll(FOCUSABLE), x => x.tagName === fo.tag && (fo.tag !== 'BUTTON' || x.textContent === fo.text))[0] || row.querySelector('input')
+        } else {
+            el = f.querySelectorAll(FOCUSABLE)[fo.index]
+            if (el && (el.tagName !== fo.tag || (el.type || '') !== fo.type)) el = null
+        }
+        if (!el || el.disabled) return
+        try { el.focus({ preventScroll: true }) } catch (e) { try { el.focus() } catch (e2) { /* ignore */ } }
+        try { if (fo.start !== undefined && fo.start !== null) { el.selectionStart = fo.start; el.selectionEnd = fo.end } } catch (e) { /* ignore */ }
     }
 
     // ---------- forms ----------
 
     function renderForm() {
         const f = document.getElementById('form')
+        const keep = formKeep(f)
         f.innerHTML = ''
-        if (S.sel === 0) { f.appendChild(formSource()); return }
+        if (S.sel === 0) { f.appendChild(formSource()); formRestore(f, keep); return }
         const step = S.query.steps[S.sel - 1]
         if (!step) { S.sel = 0; renderForm(); return }
         const title = h('h2', { text: (S.sel) + '. ' + E.STEP_LABELS[step.type] })
@@ -351,6 +457,7 @@
         else if (S.res && S.res.errorStep !== null && S.res.errorStep < S.sel - 1) {
             f.appendChild(h('div', { class: 'msg warn', text: 'An earlier step has an error, so this step cannot run yet.' }))
         }
+        formRestore(f, keep)
     }
 
     function formSource() {
@@ -362,8 +469,11 @@
             h('div', { class: 'help' }, 'Tip: “Another query” lets you build on the result of a saved query (for example a cleaned table you reuse).')
         )
         if (S.res && S.res.errorStep === -1) wrap.appendChild(errorHelp(-1, true))
+        else if (sourceIsEmpty()) wrap.appendChild(h('div', { class: 'msg warn', id: 'srcEmpty', text: 'No data found here: the sheet or range is empty. Pick another sheet, or change the range.' }))
         return wrap
     }
+
+    function sourceIsEmpty() { return !!(S.res && S.res.snapshots[0] && !S.res.snapshots[0].columns.length) }
 
     function formAppend(s) {
         const list = h('div', { class: 'box' })
@@ -581,16 +691,13 @@
         updateExample()
         const fmtInput = textEl(s.format, v => { s.format = v; changed(false) }, { placeholder: 'General', style: 'width:120px' })
         const fmtSel = selectEl(PRESETS, PRESETS.some(p => p[0] === (s.format || '')) ? (s.format || '') : '', v => { s.format = v; fmtInput.value = v; changed(false) })
-        // numbers first: columns that have at least one number in them
-        const t = inputTable()
-        const numeric = cols.filter((c, j) => t && t.rows.some(r => typeof r[j] === 'number'))
+        const numeric = numericCols() // columns that have at least one number in them
         return h('div', null,
             h('p', { class: 'intro', text: 'Adds a column that totals the ticked columns in each row (blank cells count as nothing). Example: tick the PODIUM, FACILITIES, TOWER and Unallocated columns to get the total quantity per item.' }),
             frow('New column name', textEl(s.name, v => { s.name = v; changed(false) }, { style: 'width:220px' })),
             frow('Operation', selectEl(Object.keys(E.ROW_OP_LABELS).map(k => [k, E.ROW_OP_LABELS[k]]), s.op || 'sum', v => { s.op = v; changed(true) })),
             frowTop('Columns', h('div', null,
-                checkList(cols, (s.columns || []).filter(c => cols.indexOf(c) >= 0), next => { s.columns = next; changed(true) }),
-                numeric.length ? h('button', { class: 'link small', text: 'Tick all number columns', onclick: () => { s.columns = numeric.slice(); changed(true) } }) : null)),
+                checkList(cols, (s.columns || []).filter(c => cols.indexOf(c) >= 0), next => { s.columns = next; changed(true) }, { numbers: numeric }))),
             frow('Formula', h('span', { class: 'muted small', text: 'Row 2 becomes:' }), example),
             frow('Number format', fmtSel, fmtInput),
             frow('', checkEl('Write values only (no formulas)', !!s.asValues, v => { s.asValues = v; changed(true) })),
@@ -669,7 +776,8 @@
         return h('div', null,
             h('p', { class: 'intro', text: 'Turns columns into rows. Each unpivoted cell becomes one row with the old column name (Attribute) and its value. Useful for month or year columns.' }),
             frow('Mode', selectEl([['other', 'Unpivot OTHER columns (tick the columns to keep)'], ['selected', 'Unpivot SELECTED columns (tick the columns to unpivot)']], s.mode, v => { s.mode = v; changed(true) })),
-            frowTop(s.mode === 'other' ? 'Keep these columns' : 'Unpivot these', checkList(cols, s.columns || [], next => { s.columns = next; changed(true) })),
+            frowTop(s.mode === 'other' ? 'Keep these columns' : 'Unpivot these', checkList(cols, s.columns || [], next => { s.columns = next; changed(true) },
+                s.mode === 'other' ? null : { numbers: numericCols() })),
             frow('Attribute name', textEl(s.attrName, v => { s.attrName = v; changed(false) }, { placeholder: 'Attribute' })),
             frow('Value name', textEl(s.valueName, v => { s.valueName = v; changed(false) }, { placeholder: 'Value' })),
             frow('', checkEl('Skip blank cells', s.skipBlank !== false, v => { s.skipBlank = v; changed(true) })))
@@ -683,11 +791,12 @@
         return checkList(columnsBefore(), s.columns || [], next => { s.columns = next; changed(true) }, opt)
     }
 
-    // columns that have at least one number in them
+    // columns that have at least one number in them (kept per table: it is asked for on every redraw)
     function numericCols() {
         const t = inputTable()
         if (!t) return []
-        return t.columns.filter((c, j) => t.rows.some(r => typeof r[j] === 'number'))
+        const i = tableInfo(t)
+        return (i.numeric || (i.numeric = t.columns.filter((c, j) => t.rows.some(r => typeof r[j] === 'number')))).slice()
     }
 
     // Delimiter / separator picker: a list of common ones plus a box to type any text.
@@ -714,7 +823,7 @@
     function formGroupBy(s) {
         const cols = columnsBefore()
         if (!Array.isArray(s.aggs)) s.aggs = []
-        const tbl = h('table', { class: 'keys' })
+        const tbl = h('table', { class: 'keys gb' })
         tbl.appendChild(h('tr', null, h('td', { class: 'muted small', text: 'Operation' }), h('td', { class: 'muted small', text: 'Of column' }),
             h('td', { class: 'muted small', text: 'New column name' }), h('td')))
         s.aggs.forEach((a, i) => {
@@ -729,7 +838,9 @@
             h('p', { class: 'intro', text: 'Makes one row for each group of rows that have the same values in the ticked columns, with the summaries you choose. Example: group by Area, Sum of Qty. Tick columns under "Also keep" you want to see too, like Description or Unit.' }),
             frowTop('Group by', h('div', null,
                 checkList(cols, s.groupBy || [], next => { s.groupBy = next; changed(true) }),
-                h('div', { class: 'help', text: 'Tick none to get one total row for the whole table.' }))),
+                h('div', { class: 'help', text: 'Tick none to get one total row for the whole table.' }),
+                checkEl('Ignore upper / lower case', !!s.ignoreCase, v => { if (v) s.ignoreCase = true; else delete s.ignoreCase; changed(true) },
+                    'With a tick, "M2" and "m2" are one group (the first way of writing found is shown). Without it they are two groups.'))),
             frowTop('New columns', h('div', null, tbl,
                 h('button', { class: 'link', text: '+ Add another summary', onclick: () => { s.aggs.push({ name: '', op: 'sum', column: '' }); changed(true) } }))),
             frowTop('Many at once', groupMany(s, cols)),
@@ -747,7 +858,7 @@
         return h('div', { class: 'box' },
             h('div', { class: 'row' }, selectEl(opts(E.GROUP_OPS).filter(o => o[0] !== 'rows'), qa.op, v => { qa.op = v }),
                 h('span', { class: 'muted', text: 'of each ticked column' + (nums.length ? ' (number columns)' : '') + ':' })),
-            checkList(list, qa.cols, next => { qa.cols = next; renderForm() }),
+            checkList(list, qa.cols, next => { qa.cols = next; renderForm() }, { numbers: nums }),
             h('button', {
                 text: 'Add ' + qa.cols.length + ' summar' + (qa.cols.length === 1 ? 'y' : 'ies'), disabled: !qa.cols.length,
                 onclick: () => {
@@ -825,8 +936,25 @@
             s.to === 'date' ? frow('Dates are typed as', selectEl([['dmy', 'Day / month / year (31/12/2024)'], ['mdy', 'Month / day / year (12/31/2024)']],
                 s.dateOrder === 'mdy' ? 'mdy' : 'dmy', v => { s.dateOrder = v; changed(true) })) : null,
             frow('Bad values', selectEl([['keep', 'Keep them as they are'], ['blank', 'Make the cell blank']], s.onError === 'blank' ? 'blank' : 'keep', v => { s.onError = v; changed(true) })),
-            frowTop('Columns', colsList(s)),
-            bad ? h('div', { class: 'msg warn', text: bad + ' cell(s) cannot be changed to ' + String(E.TYPES[s.to]).toLowerCase() + '.' }) : null)
+            frowTop('Columns', colsList(s, s.to === 'text' || s.to === 'date' ? null : { numbers: numericCols() })),
+            bad ? h('div', { class: 'msg warn', id: 'ctBad' }, bad + ' cell(s) cannot be changed to ' + String(E.TYPES[s.to]).toLowerCase() + '. ',
+                h('button', { class: 'link', id: 'ctShow', text: 'Show these rows', title: 'Show only the rows that have such a cell in the preview (this adds no step)', onclick: () => showBadCells(s) })) : null)
+    }
+
+    // "Show these rows": the preview shows only the rows of the table BEFORE this step that have a cell that cannot be changed.
+    // Nothing is added to the query. It ends with "Clear", or when another step is picked.
+    function badCellFilter(s) {
+        const t = inputTable()
+        if (!t || !s || s.type !== 'changetype') return null
+        const cells = E.changeTypeBadCells(t, s, 20000)
+        if (!cells.length) return null
+        const rows = [], seen = {}, mark = {}
+        cells.forEach(c => { if (!seen[c[0]]) { seen[c[0]] = true; rows.push(c[0]) } mark[c[0] + ',' + c[1]] = true })
+        return { sel: S.sel, rows: rows, mark: mark, what: 'a cell that cannot be changed to ' + String(E.TYPES[s.to]).toLowerCase() }
+    }
+    function showBadCells(s) {
+        S.pvFilter = badCellFilter(s)
+        renderPreview()
     }
 
     function formExtract(s) {
@@ -856,8 +984,7 @@
             frow('Operation', selectEl(opts(E.MATH_OPS), op, v => { s.op = v; changed(true) })),
             op === 'abs' ? null : frow(isRound ? 'Decimal places' : 'Number', textEl(s.value, v => { s.value = v; changed(false) }, { style: 'width:100px' }),
                 isRound ? h('span', { class: 'help', text: '0 = whole numbers, 2 = two decimals, -3 = to the nearest 1000' }) : null),
-            frowTop('Columns', h('div', null, colsList(s),
-                numeric.length ? h('button', { class: 'link small', text: 'Tick all number columns', onclick: () => { s.columns = numeric.slice(); changed(true) } }) : null)))
+            frowTop('Columns', h('div', null, colsList(s, { numbers: numeric }))))
     }
 
     function formRemoveCols(s) {
@@ -955,7 +1082,7 @@
         refresh()
         return h('div', null,
             h('p', { class: 'intro', text: 'Sets how the numbers in the ticked columns look on the output sheet, like the Number tab of Format Cells in WPS. The values stay the same (except Text, which turns them into text).' }),
-            frowTop('Columns', colsList(s)),
+            frowTop('Columns', colsList(s, cat === 'text' ? null : { numbers: numericCols() })),
             h('div', { class: 'nf' }, cats,
                 h('div', { class: 'nf-right' },
                     h('div', { class: 'nf-title', text: 'Sample' }), sampleBox,
