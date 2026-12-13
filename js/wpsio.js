@@ -332,8 +332,21 @@
         return withBook(spec.path, wb => E.tableFrom2D(readValues(item(wb.Worksheets, 1).UsedRange)))
     }
 
+    // While the editor is open, a file is read at most once per 30 s (the preview runs on every change).
+    const fileCache = { on: false, map: {} }
+    function setFileCache(on) { fileCache.on = !!on; fileCache.map = {} }
+
     function readFileSource(spec) {
         if (!spec.path) throw new Error('Pick a file')
+        if (!fileCache.on) return readFileNow(spec)
+        const key = JSON.stringify(spec), hit = fileCache.map[key], now = Date.now()
+        if (hit && now - hit.at < 30000) return E.cloneTable(hit.table)
+        const t = readFileNow(spec)
+        fileCache.map[key] = { at: now, table: E.cloneTable(t) }
+        return t
+    }
+
+    function readFileNow(spec) {
         if (spec.type === 'csv') return readCsv(spec)
         return withBook(spec.path, wb => {
             const it = spec.item || {}
@@ -944,7 +957,7 @@
         STORE_SHEET, SCRATCH_SHEET, app, workbook, findSheet, listSheets, listTables, listNames,
         selectionInfo, readSource, readValues, evalFormula, writeOutput, writePivot, applyPivotFormats, applyPivotLayout, applyPivotStyle, hasPivotStyle: hasStyle, clearOutput, activateSheet, safeObjName, findPivot, findListObject,
         loadQueries, saveQueries, cleanSheetName, parseCell, safeValue, isInternalSheet,
-        pickFile, readTextFile, listFileItems, withBook, baseName, isCsvPath
+        pickFile, readTextFile, listFileItems, setFileCache, withBook, baseName, isCsvPath
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.io
 })(typeof window !== 'undefined' ? window : globalThis)

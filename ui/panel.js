@@ -175,6 +175,10 @@
             ldBtn.title = 'Choose how to load the result: Table, PivotTable, Plain range or Connection only'
             b('Edit', () => pqOpenEditor(q.name, null, wbName))
             if (q.lastOutput) b('Go to', () => IO.activateSheet(IO.workbook(wbName), q.lastOutput.sheet))
+            b('Copy', () => run('Copying ' + q.name, () => {
+                const c = R.duplicateQuery(wbName, q.name)
+                return 'Copied to "' + c.name + '" (connection only: click Load… to write it to a sheet)'
+            })).title = 'Duplicate this query (same source and steps) to try changes safely'
             b('Delete', () => {
                 // no question box: delete, and offer Undo (the query definition is saved again; Refresh rebuilds the output)
                 const old = JSON.parse(JSON.stringify(q))

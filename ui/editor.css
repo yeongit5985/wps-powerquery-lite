@@ -233,3 +233,74 @@
 .cpick { display: inline-flex; align-items: center; gap: 3px; }
 .cpick input[type=color] { width: 34px; height: 20px; padding: 0; border: 1px solid var(--line); background: var(--field); }
 .cpick input[type=color]:disabled { opacity: .3; }
+
+/* ---------- 2.0: column menu, profile, matching, rules, error help, templates ---------- */
+.grid thead tr:first-child th { height: 28px; }
+.grid th .hn { overflow: hidden; text-overflow: ellipsis; }
+.grid th .hmenu { border: none; background: none; padding: 0 2px; margin-left: 4px; color: var(--muted); font-size: 11px; border-radius: 4px; visibility: hidden; }
+.grid th:hover .hmenu { visibility: visible; }
+.grid th .hmenu:hover { background: var(--sel); color: var(--accent); }
+.grid tr.prof th { top: 28px; background: var(--panel); font-weight: 400; font-size: 11px; color: var(--ink); vertical-align: top; padding: 4px 8px 5px; }
+.grid tr.prof th.rn { background: var(--head); color: var(--muted); text-align: center; }
+.grid tr.prof .pbar { display: flex; height: 4px; border-radius: 2px; overflow: hidden; background: var(--line); margin-bottom: 3px; min-width: 60px; }
+.grid tr.prof .pf { background: var(--accent); }
+.grid tr.prof .pe { background: var(--red); }
+.grid tr.prof .pb { background: var(--line); }
+.grid tr.prof .pl { display: flex; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.grid tr.prof .pe-t { color: var(--red); font-weight: 600; }
+.grid tr.prof .pb-t { color: var(--wait-ink); }
+.grid tr.prof button.link { padding: 0; font-size: 11px; }
+.grid td.errv { color: var(--red); font-weight: 600; }
+#btnProfile { font-weight: 400; flex: 0 0 auto; }
+#btnProfile.on { color: var(--accent); }
+
+.ctxmenu {
+    position: fixed; z-index: 50; min-width: 190px; max-width: 280px; background: var(--panel); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-big, var(--shadow)); padding: 4px; font-size: 13px;
+}
+.ctxmenu .ctx-title { padding: 4px 8px 6px; color: var(--muted); font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--line); margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctxmenu .ci { display: flex; align-items: center; width: 100%; text-align: left; border: none; background: none; padding: 5px 8px; border-radius: 6px; cursor: pointer; color: var(--ink); white-space: nowrap; }
+.ctxmenu .ci:hover, .ctxmenu .has-sub:focus-within { background: var(--sel); }
+.ctxmenu .sep { height: 1px; background: var(--line); margin: 4px 0; }
+.ctxmenu .has-sub { position: relative; justify-content: space-between; }
+.ctxmenu .has-sub .arr { color: var(--muted); margin-left: 12px; }
+.ctxmenu .sub { display: none; position: absolute; left: 100%; top: -5px; }
+.ctxmenu.subs-left .sub { left: auto; right: 100%; }
+.ctxmenu .has-sub:hover > .sub, .ctxmenu .has-sub:focus-within > .sub { display: block; }
+
+.matching .keys.match td:first-child { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--head); color: var(--muted); white-space: nowrap; }
+.badge.b-same { background: var(--ok-bg); color: var(--ok-ink); }
+.badge.b-similar, .badge.b-position { background: var(--edit); color: var(--wait-ink); }
+.badge.b-hand { background: var(--sel); color: var(--accent); }
+.badge.b-new { background: var(--head); color: var(--ink); }
+.badge.b-skip { background: var(--problem-bg); color: var(--red); }
+
+.rules .rule { border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin-bottom: 8px; background: var(--panel); display: grid; gap: 6px; }
+.rules .kw { min-width: 48px; color: var(--accent); }
+.voc { gap: 4px; flex-wrap: nowrap; }
+.voc select:first-child { width: auto; }
+
+.errhelp .why { margin-bottom: 4px; color: var(--ink); }
+.errhelp .tech { color: var(--muted); margin-bottom: 6px; word-break: break-word; }
+.errhelp .fixes { gap: 6px; }
+.errhelp button.fix { padding: 3px 10px; }
+.errhelp button.fix.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.pv-empty .errhelp { margin-top: 8px; max-width: 640px; }
+
+.steps li.off .lbl, .steps li.off .sum { text-decoration: line-through; opacity: .6; }
+.steps li .tools button { min-width: 22px; }
+
+.add-menu .tpl { grid-column: 1 / -1; }
+.add-menu .tpl .mg.static { font-size: 12px; font-weight: 600; color: var(--muted); padding: 7px 8px 4px; border-top: 1px solid var(--line); }
+.add-menu .tpl-row { display: flex; align-items: center; gap: 4px; }
+.add-menu .tpl-row .mi { flex: 1 1 auto; }
+.add-menu .tpl-row button.icon { width: auto; flex: 0 0 auto; }
+.add-menu .tpl-save { padding: 6px 8px 2px; gap: 6px; flex-wrap: nowrap; }
+.add-menu .tpl-save .tpl-name { flex: 1 1 auto; }
+.add-menu .tpl-save button { width: auto; border: 1px solid var(--line-strong); background: var(--panel); }
+
+.w-path { width: 280px; }
+.form:not(.wide) .w-path { width: 100%; }
+.side-title .grow { flex: 1 1 auto; }
+.side-title button.icon { font-size: 14px; padding: 0 6px; min-width: 26px; }

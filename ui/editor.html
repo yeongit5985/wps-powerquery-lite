@@ -32,6 +32,9 @@
             <aside class="side" id="side">
                 <button id="btnSideOpen" class="side-open" title="Show the steps list">»<span>Steps</span></button>
                 <div class="side-title"><span>Applied steps</span>
+                    <span class="grow"></span>
+                    <button id="btnUndo" class="icon" title="Undo (Ctrl+Z)">↶</button>
+                    <button id="btnRedo" class="icon" title="Redo (Ctrl+Y)">↷</button>
                     <button id="btnSide" class="link" title="Hide the steps list (more room for the preview)">« Hide</button></div>
                 <ol id="steps" class="steps"></ol>
                 <div class="add-wrap">
@@ -49,6 +52,7 @@
                         <span id="pvTitle">Preview</span>
                         <span id="pvInfo" class="muted"></span>
                         <span class="grow"></span>
+                        <button id="btnProfile" class="link small" title="Show or hide the column profile under the headers: blanks, errors, distinct values, min / max">Profile</button>
                         <button id="btnForm" class="link small" title="Hide or show the step settings on the right"></button>
                     </div>
                     <div id="pvBody" class="preview-body"></div>
@@ -57,7 +61,7 @@
                 <div id="form" class="form"></div>
             </section>
         </div>
-        <footer id="status" class="status"><span id="statusText" class="st-text"></span><span id="hint" class="st-hint">Ctrl+Z undo · Ctrl+Y redo · T theme</span></footer>
+        <footer id="status" class="status"><span id="statusText" class="st-text"></span><span id="hint" class="st-hint">Right-click a column for more · Ctrl+Z undo · Ctrl+Y redo · T theme</span></footer>
     </div>
 
     <div id="loadDlg" class="overlay hidden">
