@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.0.0
+Bigger update: more power, easier to use, and a new look.
+
+**Power**
+- **Append tables with different columns**: new *Match columns* setting (Smart / Same names only / By position). *Smart* matches names that are the same after cleaning (spaces, line breaks, case, brackets), common short forms (Qty = Quantity, Desc = Description, No = Number, UOM = Unit, Rate = Unit Price …) and small typing mistakes (Sectoin = Section). The **Column matching** table shows where each column goes, and you can change any line (another column, a new column, or leave it out). Old queries keep matching by same name.
+- **Merge** picks a likely key pair for you (the names may differ, e.g. `Item No` = `item_no`).
+- New step **Remove / replace errors** (`#N/A`, `#VALUE!`, `#DIV/0!`, `#REF!` …). Cell errors from WPS are now shown as these texts.
+- **Group by → Many at once**: tick many columns and add the same summary (Sum, Average, …) for all of them in one click.
+- **Import from files**: the Source (and Append / Merge) can be a **CSV / text file** (delimiter auto-detected, quotes handled, codes like 007 kept) or **another workbook** (.xlsx / .xls / .et; pick a sheet, table or named range). **Browse…** opens the WPS file window, or paste the path. Files are read again on every Refresh; another workbook is opened read-only and closed again.
+- New step **If / then column**: build a conditional column from rules, no formula needed.
+
+**Easier**
+- **Column profile** under the preview headers: filled / blank / error bar, blanks, errors, distinct count, min – max. One-click "Remove errors" when a column has errors.
+- **Right-click a column header** (or ▾): Sort, Filter, Rename, Remove, Change type, Group by, Clean …, If / then. **Right-click a cell**: keep / remove rows with that value.
+- **Undo / redo** (Ctrl+Z / Ctrl+Y, or ↶ ↷). Deleting a step, a template or a query shows **Undo** instead of "Are you sure?".
+- **Clear error help**: plain-words reason plus one-click fixes (use the closest column name, turn the step off, choose the source again, use a free column name).
+- Turn steps **off / on** without deleting them.
+- **Step templates** (in + Add step): save a query's steps and add them to other queries. A built-in "Tidy table" template.
+- **Copy** button in the Queries panel duplicates a query.
+
+**New look ("Soft")**
+- Warm paper background, white rounded cards, one green accent, IBM Plex Sans font (included, works offline), light and dark theme (◐ Theme in the ⋯ menu, or press T; follows Windows by default).
+- Editor: one-line top bar with a save chip (● Not saved / ✓ Saved 8:31 PM), one green **Load…** button, Minimise / Close / Theme in the ⋯ menu; steps on the left, preview in the centre, step settings on the right (drag the line; double-click = big / normal); a status line with key hints at the bottom.
+- Small pop-up messages (toasts) instead of message boxes.
+
 ## 1.7.0
 - **PivotTable style** in the Load window (under the PivotTable layout): make your own look instead of a fixed WPS template.
   - Start from the WPS style, or from plain (no WPS style).

@@ -1,7 +1,7 @@
 # Power Query Lite for WPS – notes for Claude
 
 A WPS Spreadsheets **JS add-in** (wpsjs, plain JS, no framework, no bundling) that works like Excel Power Query.
-User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.7.0**.
+User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.0.0**.
 
 ## How the user likes to work
 - Use **simple English**.
@@ -14,6 +14,11 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.7.0**.
   promote, demote, skiptop, select, rename, filter, sort, dedupe; v1.3.0 transform steps: groupby, replace, fill, split,
   combine (merge columns), text, changetype, extract, math, removecols, removeblank, keeprows, transpose, index;
   v1.5.0: numformat ("Format cells": number formats, `numFormatCode` + `formatSample` for the sample box and the preview).
+  v2.0.0: errors (remove / replace cell errors), conditional (If / then column); append `matchBy` ('name' default for old
+  queries / 'smart' / 'position') + `maps[k]` hand fixes (`matchColumns`, `appendPlan`, `nameSimilarity`); `profileTable`;
+  `parseCSV`; `explainError` + `replaceColumnRefs` (one-click fixes; errors carry `code:'nocolumn'`, `suggest`).
+  Sources `{type:'csv', path, delimiter}` and `{type:'file', path, item:{type,sheet,address,name}}` are read in wpsio
+  (`readFileSource`: `wps.FileSystem.ReadFile` if present, else `Workbooks.Open` read-only + Close; 30 s cache in the editor).
   To add a step: STEP_LABELS + stepSummary + newStep + applyStep in engine.js; STEP_HELP + MENU_GROUPS + a form in editor.js.
   `runSteps(..., {liveTail:true})` keeps formula steps at the END as live sheet formulas; formula steps elsewhere are calculated on a hidden scratch sheet.
 - PivotTable output (wpsio.js `writePivot`): `applyPivotFormats` (value field number formats), `applyPivotLayout` (`q.pivotLayout`),
@@ -23,6 +28,9 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.7.0**.
 - `js/runner.js` – resolve sources, preview, save / refresh / delete queries.
 - `js/ribbon.js`, `ribbon.xml`, `index.html`, `main.js` – add-in entry + ribbon tab "Power Query Lite".
 - `ui/editor.*` – query editor dialog (`Application.ShowDialog`). `ui/panel.*` – Queries task pane.
+  `ui/shell.js` – theme (light/dark, `pq_theme`), toasts (`PQ.shell.toast`), ⋯ menu. UI design = "Soft" style (palette in
+  CSS variables in `ui/style.css`, IBM Plex Sans in `ui/fonts/`). Editor: undo history (`S.hist`, snapshot of source+steps),
+  column menu (`colMenu`), profile row, templates (localStorage `pq_templates`), error help (`errorHelp`/`applyFix`).
 - `install/` – Windows (PowerShell) / Linux installers, `check-windows.ps1` diagnostic.
 - `test/` – `mock-wps.js` (fake WPS object model), `engine.test.js`, `runner.test.js`, `ui.check.js` (Playwright).
 
@@ -46,5 +54,7 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **1.7.0**.
 - Not tested end-to-end inside real WPS beyond: install, enable, editor opens, source preview (v1.0.0).
   v1.1.0 / v1.2.0 / v1.3.0 features were tested only with the mock – ask the user for screenshots.
 - No GitHub Release / tag yet (the cloud session was not allowed to create them) – the user can create `v1.3.0` in the GitHub UI.
-- Possible next features: import from CSV / other workbooks, multi-column sort in one step, "does not end with" filter,
-  conditional column (if/then without a formula), "clean column names" step, undo in the editor.
+- v2.0.0 not yet tested in real WPS: file dialog (`Application.FileDialog(3)` / `GetOpenFilename`), `Workbooks.Open` while the
+  editor dialog is open, `wps.FileSystem.ReadFile` (else CSV is opened by WPS itself), the new layout / fonts / dark theme.
+- Possible next features: multi-column sort in one step, "does not end with" filter, "clean column names" step,
+  Excel-like value-list filter in the column menu, database / web sources.

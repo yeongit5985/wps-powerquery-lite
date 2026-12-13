@@ -8,15 +8,17 @@ You build a **query**: a list of steps that turns tables on your sheets into a n
 
 | Step | What it does |
 |---|---|
-| **Source** | Import data from a sheet / range, a Table (ListObject), a named range, or another query |
-| **Append tables** | Stack other tables under this one. Columns are matched by header name. You can add a "Source" column that shows where each row came from |
-| **Merge (join)** | Join another table by one or more key columns. Join kinds: left, inner, right, full outer, left anti, right anti. You pick which columns to bring in |
+| **Source** | Import data from a sheet / range, a Table (ListObject), a named range, another query, a **CSV / text file**, or **another workbook** (.xlsx / .xls / .et: a sheet, table or named range in it) |
+| **Append tables** | Stack other tables under this one, even when their columns differ. **Match columns**: *Smart* (same or similar names: `Qty` = `QTY ` = `Quantity`, `PODIUM (Qty)` = `PODIUM`↵`(Qty)`), *Same names only*, or *By position*. The **Column matching** table shows where each column goes; change any line (another column, a new column, or leave it out). You can add a "Source" column that shows where each row came from |
+| **Merge (join)** | Join another table by one or more key columns (the key names may differ; a likely key pair is picked for you). Join kinds: left, inner, right, full outer, left anti, right anti. You pick which columns to bring in |
 | **Custom column** | A new column from a formula, e.g. `=[Qty]*[Price]` |
 | **Sum across columns** | Total of several columns in each row (Sum, Average, Min, Max, Count, Product), e.g. PODIUM + FACILITIES + TOWER. Written as a live `=SUM(...)` formula |
 | **Pivot column** | Each value of one column becomes a new column, filled with Sum / Count / Count distinct / Average / Min / Max / First / Join text |
 | **Unpivot columns** | Turn columns into rows (Attribute + Value). Two modes: *unpivot selected columns* or *unpivot other columns* |
 | **Use first row as headers** / **Use headers as first row** | Promote or demote the header row, like Power Query |
-| **Group by** | One row per group (e.g. per Area) with Sum / Count rows / Count values / Count distinct / Average / Min / Max / First / Join text. **Also keep** other columns (first value in each group) |
+| **Group by** | One row per group (e.g. per Area) with Sum / Count rows / Count values / Count distinct / Average / Min / Max / First / Join text. **Many at once**: tick many columns and add e.g. Sum of each in one click. **Also keep** other columns (first value in each group) |
+| **If / then column** | A new column from rules, without a formula: *If Section contains "Tower" then "T", else if Qty > 100 then "Big", else "Other"*. Values or other columns can be used |
+| **Remove / replace errors** | Remove rows with `#N/A`, `#VALUE!`, `#DIV/0!`, `#REF!`…, or put a value in their place |
 | **Transpose** | Rows become columns. By default the column names are kept (they become the first column) |
 | Remove top rows | Delete title rows above the real headers |
 | **Keep rows** | Keep the first N rows, the last N rows or a range, or remove the last N rows (e.g. a TOTAL row) |
@@ -37,6 +39,14 @@ You build a **query**: a list of steps that turns tables on your sheets into a n
 
 Other features:
 - Live preview of the data after **every** step (click a step to see it).
+- **Column profile** under each preview header: a filled / blank / error bar, number of blanks and errors, distinct values, min – max (hover for details). Turn it on / off with **Profile**.
+- **Right-click a column header** (or its ▾) for Sort, Filter, Rename, Remove, Change type, Group by, Clean (trim, replace, fill down, split, remove blanks / errors / duplicates) and If / then. **Right-click a cell** to keep or remove rows with that value.
+- **Undo / redo** with Ctrl+Z / Ctrl+Y (or ↶ ↷ above the steps). Deleting a step shows an Undo button too.
+- **Clear error help**: when a step fails you see the reason in plain words and fix buttons, e.g. *Use "Section"* when a column was renamed, *Turn this step off*, or *Choose the source again*.
+- Turn a step **off** (●/○ in the steps list) to try the query without it.
+- **Step templates**: in **+ Add step → Templates**, save the steps of a query and add them to any other query.
+- **Copy** a query in the Queries panel to try changes safely.
+- Light and dark look (◐ Theme in the ⋯ menu, or press T); it follows Windows by default.
 - Move steps up / down, delete them, insert new steps in the middle.
 - "Connection only" queries: not written to a sheet, but other queries can use them.
 - Number formats (dates, money) are copied from the source.
@@ -100,7 +110,7 @@ WPS opens with the add-in loaded. Press **F12** in the panel or editor to open t
    - Click **+ Add step** to add Append, Merge, Custom column, Pivot, Unpivot, and others.
    - The new step goes **after the selected step**.
    - The preview at the bottom shows the data after the selected step. New columns have a green header.
-   - Drag the **line between the step settings and the preview** to make either bigger. Double-click the line to go back to the normal size.
+   - The step settings are on the right. Drag the **line between the preview and the settings** to make either bigger. Double-click the line for big / normal.
 4. Set the **query name**.
 5. Click **Load…** and choose how to see the result:
    - **Table**: a WPS table with filter buttons and banded rows (the default).
@@ -115,7 +125,7 @@ WPS opens with the add-in loaded. Press **F12** in the panel or editor to open t
    Also choose the output sheet and the top-left cell. The sheet is created if it does not exist. The choice is saved with the query and used by **Refresh** and **Refresh all**. Click the blue "Load to" text at the top to change it later.
    - **Save** keeps the query without loading it.
    - **— Minimise** closes the window but keeps your unsaved work. Click **Continue editing** in the Queries panel to come back (or **Discard**).
-6. Click **Power Query Lite → Queries** to open the side panel. There you can **Refresh**, **Load…** (change Table / PivotTable / Plain range / Connection only without opening the editor), **Edit**, **Go to** or **Delete** each query, or **Refresh all**.
+6. Click **Power Query Lite → Queries** to open the side panel. There you can **Refresh**, **Load…** (change Table / PivotTable / Plain range / Connection only without opening the editor), **Edit**, **Go to**, **Copy** or **Delete** each query (Delete can be undone), or **Refresh all**.
 
 ## Custom column formulas
 
@@ -190,7 +200,7 @@ Notes:
 
 - The first non-empty row of a source is used as the header row. Use the header steps to change that.
 - The output sheet cannot be the same sheet as a source of that query.
-- Importing from other files (CSV, other workbooks, databases) is not included yet.
+- CSV files and other workbooks are read again on every Refresh (the other workbook is opened read-only in the background and closed). Databases and web sources are not included.
 - Column names with `]` in them cannot be used in `[Column]` formula references.
 - For many sort levels, add one Sort step per column. The **last** Sort step is the main order.
 - Very large tables (100,000+ rows) work but the preview and refresh will be slower.
