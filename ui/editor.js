@@ -4,6 +4,7 @@
     const E = PQ.engine, IO = PQ.io, R = PQ.runner
     const app = () => window.Application
 
+    const API = window.PQEditor = {} // what add-on files (ui/insight.js) may use; filled at the end of this file
     const S = {
         wbName: '',
         originalName: '',   // name when the editor opened ('' for a new query)
@@ -12,7 +13,8 @@
         sel: 0,             // 0 = Source, i + 1 = step i
         res: null,          // last preview result
         timer: null,
-        dirty: false
+        dirty: false,
+        cache: R.makeCache()   // source tables + the table after each step, so a change only runs the steps after it
     }
 
     const STEP_HELP = {
@@ -48,6 +50,18 @@
         numformat: 'Number, currency, date, %… (like Format Cells)',
         errors: 'Remove or replace #N/A, #VALUE!…',
         conditional: 'If … then … else (no formula)'
+    }
+    // other words people type when they look for a step (Excel function names, everyday words)
+    const STEP_WORDS = {
+        merge: 'vlookup xlookup lookup match index join combine bring', append: 'stack union add rows combine below', groupby: 'sumif sumifs countif subtotal total summary summarize aggregate',
+        pivot: 'crosstab cross tab', unpivot: 'flatten normalize melt', combine: 'concat concatenate textjoin join text', split: 'text to columns separate delimiter',
+        text: 'trim clean upper lower proper case spaces', replace: 'find substitute swap', dedupe: 'unique distinct duplicates', filter: 'where keep only show hide',
+        removeblank: 'empty rows delete', fill: 'copy down merged cells', changetype: 'number date text convert value datevalue', custom: 'formula calculate calc if',
+        conditional: 'if ifs switch when case', rowcalc: 'sum total add across average', errors: 'iferror iserror na n/a value div', index: 'row number numbering serial count',
+        numformat: 'currency decimal percent format', extract: 'left right mid len', math: 'round multiply divide abs', sort: 'order arrange rank', select: 'pick reorder order of columns',
+        removecols: 'delete drop', keeprows: 'top bottom first last head tail', skiptop: 'title rows header', promote: 'header first row', transpose: 'rotate flip',
+        compare: 'diff difference changes revision reconcile versus vs old new', window: 'running cumulative rank percent share previous moving average', validate: 'check audit verify test rules wrong mistake',
+        cleannames: 'header names rename tidy'
     }
     const MENU_GROUPS = [
         ['Combine tables', ['append', 'merge']],
@@ -1126,6 +1140,7 @@
     }
     function showBadCells(s) {
         S.pvFilter = badCellFilter(s)
+        if (S.pvFilter) S.pvFilter.before = true
         renderPreview()
     }
 
@@ -1570,15 +1585,48 @@
 
     // ---------- steps list ----------
 
+    // What a step did to the table: "240 → 12 rows", "+1 column". Shown small under the step.
+    function impact(i) {
+        const sn = S.res && S.res.snapshots
+        if (!sn || !sn[i]) return null
+        const t = sn[i]
+        if (i === 0) return { text: t.rows.length + ' rows · ' + t.columns.length + ' columns', title: 'The source has ' + t.rows.length + ' rows and ' + t.columns.length + ' columns' }
+        const p = sn[i - 1]
+        if (!p) return null
+        const dr = t.rows.length - p.rows.length, dc = t.columns.length - p.columns.length
+        const parts = []
+        if (dr) parts.push(p.rows.length + ' → ' + t.rows.length + ' rows')
+        if (dc) parts.push((dc > 0 ? '+' : '−') + Math.abs(dc) + ' column' + (Math.abs(dc) === 1 ? '' : 's'))
+        if (!parts.length) {
+            if (S.query.steps[i - 1] && S.query.steps[i - 1].disabled) return null
+            parts.push('same size')
+        }
+        const lost = dr < 0 && p.rows.length > 0 && t.rows.length === 0
+        return { text: parts.join(' · '), warn: lost, title: 'Before this step: ' + p.rows.length + ' rows × ' + p.columns.length + ' columns. After: ' + t.rows.length + ' × ' + t.columns.length + '.' + (lost ? ' This step removed every row.' : '') }
+    }
+
     function renderSteps() {
         const ol = document.getElementById('steps')
         ol.innerHTML = ''
         const res = S.res || {}
         const item = (i, label, sum, bad, skipped, off) => {
-            const li = h('li', { class: (S.sel === i ? 'sel' : '') + (bad ? ' bad' : '') + (skipped ? ' skipped' : '') + (off ? ' off' : '') },
+            const imp = impact(i)
+            const li = h('li', { class: (S.sel === i ? 'sel' : '') + (bad ? ' bad' : '') + (skipped ? ' skipped' : '') + (off ? ' off' : ''), tabindex: '0',
+                'aria-label': (i === 0 ? 'Source' : 'Step ' + i + ': ' + label) + (S.sel === i ? ' (selected)' : '') },
                 h('span', { class: 'num', text: i === 0 ? '•' : String(i) }),
-                h('div', { class: 'txt' }, h('div', { class: 'lbl', text: label }), h('div', { class: 'sum', text: sum, title: sum })))
-            li.addEventListener('click', () => { S.sel = i; renderSteps(); renderForm(); renderPreview() })
+                h('div', { class: 'txt' }, h('div', { class: 'lbl', text: label }), h('div', { class: 'sum', text: sum, title: sum }),
+                    imp ? h('div', { class: 'imp' + (imp.warn ? ' warn' : ''), text: imp.text, title: imp.title }) : null))
+            const pick = () => { S.sel = i; S.pvFilter = null; renderSteps(); renderForm(); renderPreview() }
+            li.addEventListener('click', pick)
+            li.addEventListener('keydown', ev => {
+                if (ev.target !== li) return
+                if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(); const x = document.querySelector('#steps li.sel'); if (x) x.focus() }
+                else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+                    ev.preventDefault()
+                    const all = document.querySelectorAll('#steps li'), k = Math.max(0, Math.min(all.length - 1, i + (ev.key === 'ArrowDown' ? 1 : -1)))
+                    if (all[k]) all[k].focus()
+                }
+            })
             return li
         }
         ol.appendChild(item(0, 'Source', E.sourceLabel(S.query.source), res.errorStep === -1, false))
@@ -1587,6 +1635,7 @@
                 res.errorStep !== null && res.errorStep !== undefined && res.errorStep < k, !!s.disabled)
             const tools = h('div', { class: 'tools' },
                 h('button', { text: s.disabled ? '○' : '●', title: s.disabled ? 'Turn this step on' : 'Turn this step off (keep it, but skip it)',
+                    'aria-label': s.disabled ? 'Turn step ' + (k + 1) + ' on' : 'Turn step ' + (k + 1) + ' off',
                     onclick: ev => { ev.stopPropagation(); s.disabled = !s.disabled; if (!s.disabled) delete s.disabled; changed(true) } }),
                 h('button', { text: '↑', title: 'Move up', disabled: k === 0, onclick: ev => { ev.stopPropagation(); move(k, -1) } }),
                 h('button', { text: '↓', title: 'Move down', disabled: k === S.query.steps.length - 1, onclick: ev => { ev.stopPropagation(); move(k, 1) } }),
@@ -1662,7 +1711,7 @@
                 let any = false
                 g.items.forEach((b, k) => {
                     const t = g.types[k]
-                    const hit = !q || (E.STEP_LABELS[t] + ' ' + STEP_HELP[t] + ' ' + t).toLowerCase().indexOf(q) >= 0
+                    const hit = !q || searchRank(t, q) > 0
                     const vis = q ? hit : isOpen(gi)
                     b.classList.toggle('hidden', !vis)
                     if (hit) any = true
@@ -1671,15 +1720,31 @@
                 g.head.classList.toggle('hidden', !!q && !any)
             })
             tpl.classList.toggle('hidden', !!q) // templates show when not searching
+            none.classList.toggle('hidden', !q || groups.some(g => g.types.some(t => searchRank(t, q) > 0)))
         }
+        // 3 = the name starts with the text, 2 = the name has it, 1 = the help text or another word people use for it has it
+        function searchRank(t, q) {
+            const label = String(E.STEP_LABELS[t]).toLowerCase()
+            if (label.indexOf(q) === 0) return 3
+            if (label.indexOf(q) > 0) return 2
+            return (STEP_HELP[t] + ' ' + t + ' ' + (STEP_WORDS[t] || '')).toLowerCase().indexOf(q) >= 0 ? 1 : 0
+        }
+        const none = h('div', { class: 'mnone muted hidden', text: 'No step found. Try another word, for example: join, total, split, blank, date.' })
+        m.appendChild(none)
         const tpl = h('div', { class: 'tpl' })
         m.appendChild(tpl)
         search.addEventListener('input', show)
         search.addEventListener('keydown', ev => {
             if (ev.key === 'Escape') { m.classList.add('hidden'); return }
             if (ev.key !== 'Enter') return
-            const first = m.querySelector('button.mi:not(.hidden)')
-            if (first) first.click()
+            // the best match: a step whose NAME has the text comes before one that only mentions it. No match: nothing happens.
+            const q = search.value.trim().toLowerCase()
+            let best = null, rank = 0
+            Array.prototype.forEach.call(m.querySelectorAll('button.mi[data-type]:not(.hidden)'), b => {
+                const r = q ? searchRank(b.getAttribute('data-type'), q) : 1
+                if (r > rank) { rank = r; best = b }
+            })
+            if (best) best.click()
         })
         show()
         document.getElementById('btnAdd').onclick = ev => {
@@ -1689,6 +1754,9 @@
             if (!m.classList.contains('hidden')) { search.value = ''; show(); renderTemplates(tpl); try { search.focus() } catch (e) { /* ignore */ } }
         }
         document.addEventListener('click', ev => { if (!m.contains(ev.target)) m.classList.add('hidden') })
+        document.addEventListener('keydown', ev => {
+            if (ev.key === 'Escape' && !m.classList.contains('hidden')) { m.classList.add('hidden'); try { document.getElementById('btnAdd').focus() } catch (e) { /* ignore */ } }
+        })
     }
 
     // ---------- step templates (saved on this computer) ----------
@@ -1703,13 +1771,22 @@
     function storeTemplates(list) {
         try { window.localStorage.setItem(TPL_KEY, JSON.stringify(list)); return true } catch (e) { return false }
     }
+    // Put ready-made steps after the selected step, as ONE change (one Undo), and select the last of them.
+    function addSteps(list) {
+        const steps = JSON.parse(JSON.stringify(list || []))
+        if (!steps.length) return 0
+        flushPending()
+        S.query.steps.splice.apply(S.query.steps, [S.sel, 0].concat(steps))
+        S.sel = S.sel + steps.length
+        S.pvFilter = null
+        changed(true)
+        return steps.length
+    }
     function useTemplate(t) {
         const steps = JSON.parse(JSON.stringify(t.steps || []))
         if (!steps.length) return
-        S.query.steps.splice.apply(S.query.steps, [S.sel, 0].concat(steps))
-        S.sel = S.sel + steps.length
         document.getElementById('addMenu').classList.add('hidden')
-        changed(true)
+        addSteps(steps)
         status('Added ' + steps.length + ' step(s) from template "' + t.name + '". Steps with a red mark need a column picked: click them.', 'ok')
     }
     function renderTemplates(box) {
@@ -1728,7 +1805,7 @@
                     const gone = list.splice(i - BUILTIN_TEMPLATES.length, 1)[0]
                     storeTemplates(list)
                     renderTemplates(box)
-                    PQ.shell.toast('Deleted template "' + gone.name + '"', '', 'Undo', () => { const l = savedTemplates(); l.push(gone); storeTemplates(l) })
+                    PQ.shell.toast('Deleted template "' + gone.name + '"', '', 'Undo', () => { const l = savedTemplates(); l.push(gone); storeTemplates(l); renderTemplates(box) })
                 }
             }))
             box.appendChild(row)
@@ -1797,6 +1874,8 @@
     function bindUndo() {
         S.hist = []
         S.hpos = -1
+        if (S.draftHist && S.draftHist.hist && S.draftHist.hist.length) { S.hist = S.draftHist.hist; S.hpos = Math.min(S.draftHist.hpos, S.hist.length - 1) }
+        S.draftHist = null
         recordHistory()
         const u = document.getElementById('btnUndo'), r = document.getElementById('btnRedo')
         if (u) u.onclick = undo
@@ -1825,6 +1904,17 @@
         const box = h('div', { class: 'msg error errhelp' },
             h('div', { class: 'why' }, h('b', { text: where + ': ' }), help.reason),
             h('div', { class: 'tech small', text: 'Message: ' + S.res.error }))
+        // the missing column existed earlier: say which step took it away
+        const eo = S.res.errorObj
+        if (eo && eo.code === 'nocolumn' && stepIndex > 0 && !/second table/.test(String(S.res.error))) {
+            let k = -1
+            for (let i = stepIndex; i >= 0 && k < 0; i--) if (S.res.snapshots[i] && E.findColumn(S.res.snapshots[i].columns, eo.column) >= 0) k = i
+            if (k >= 0 && k < stepIndex) {
+                const st = S.query.steps[k]
+                help.reason = 'This step uses the column "' + eo.column + '". It existed until step ' + (k + 1) + ' (' + (E.STEP_LABELS[st.type] || st.type) + '), which removed or renamed it.'
+                help.fixes.splice(Math.max(0, help.fixes.length - 1), 0, { label: 'Go to step ' + (k + 1), kind: 'goto', step: k + 1 })
+            }
+        }
         const fixes = help.fixes.filter(f => !(inForm && (f.kind === 'form' || (f.kind === 'source' && (stepIndex < 0 || step.type === 'append' || step.type === 'merge')))))
         if (fixes.length) {
             box.appendChild(h('div', { class: 'row fixes' }, h('span', { class: 'small', text: 'Fix:' }),
@@ -1834,6 +1924,7 @@
     }
     function applyFix(f, stepIndex) {
         const step = stepIndex >= 0 ? S.query.steps[stepIndex] : null
+        if (f.kind === 'goto') { setForm(false); selectStep(f.step); return }
         S.sel = stepIndex + 1
         if (f.kind === 'column' && step) {
             const n = E.replaceColumnRefs(step, f.from, f.to, f.side)
@@ -1865,7 +1956,10 @@
             ['Filter…', () => go('filter', filterStart(col))]
         ]
         if (cellValue !== undefined) {
-            const v = E.isBlank(cellValue) ? '' : String(cellValue)
+            // a date cell is a number inside: show and store it as a date
+            const tNow = S.res && S.res.snapshots[S.sel], cj = tNow ? tNow.columns.indexOf(col) : -1
+            const isDate = typeof cellValue === 'number' && cj >= 0 && looksDate(tNow.formats[cj])
+            const v = E.isBlank(cellValue) ? '' : (isDate ? serialToDate(cellValue) : String(cellValue))
             const vs = v.length > 18 ? v.slice(0, 16) + '…' : v
             items.push(['Keep rows = "' + vs + '"', () => go('filter', E.isBlank(cellValue) ? { column: col, op: 'blank' } : { column: col, op: 'eq', value: v })])
             items.push(['Remove rows = "' + vs + '"', () => go('filter', E.isBlank(cellValue) ? { column: col, op: 'notblank' } : { column: col, op: 'ne', value: v })])
@@ -1911,13 +2005,44 @@
     const serialToDate = E.serialToISO
     const looksDate = E.looksDateFormat
 
+    // Text of a cell the way the preview shows it: { cls, txt }
+    function cellText(v, f) {
+        let cls = '', txt
+        if (E.isBlank(v)) { cls = 'null'; txt = 'null' }
+        else if (typeof v === 'number') {
+            cls = 'n'
+            txt = looksDate(f) ? serialToDate(v) : String(Math.round(v * 1e10) / 1e10)
+            if (f && !/^general$/i.test(f)) { // show it the way the number format will show it
+                try {
+                    const ft = E.formatSample(v, f)
+                    if (/ \(red\)$/.test(ft)) { cls += ' red'; txt = ft.slice(0, -6) } else txt = ft
+                } catch (e) { /* keep the plain value */ }
+            }
+        }
+        else if (typeof v === 'boolean') txt = v ? 'TRUE' : 'FALSE'
+        else if (E.isErrorValue(v)) { cls = 'errv'; txt = v }
+        else txt = String(v)
+        return { cls: cls, txt: txt }
+    }
+
+    // "Show rows": the preview shows only these rows of the table at the selected step (no step is added). mark: { 'row,col': true }
+    function showRows(rows, what, mark, focusCol) {
+        S.pvFilter = { sel: S.sel, rows: rows.slice(), what: what || 'a problem', mark: mark || {}, col: focusCol }
+        renderPreview()
+    }
+    function selectStep(i) { S.sel = Math.max(0, Math.min(i, S.query.steps.length)); S.pvFilter = null; renderSteps(); renderForm(); renderPreview() }
+
+    const PV_HEAD = 150, PV_TAIL = 50 // rows shown from the start and from the end of a long table
+
     function renderPreview() {
         const body = document.getElementById('pvBody')
         const title = document.getElementById('pvTitle')
         const info = document.getElementById('pvInfo')
+        const keepLeft = body.scrollLeft
         body.innerHTML = ''
         title.textContent = S.sel === 0 ? 'Preview: Source' : 'Preview: after step ' + S.sel
         info.textContent = ''
+        info.title = ''
         if (!S.res) return
         const t = S.res.snapshots[S.sel]
         if (!t) {
@@ -1926,49 +2051,91 @@
             return
         }
         const prev = S.sel > 0 ? S.res.snapshots[S.sel - 1] : null
-        const MAX = 200
-        info.textContent = t.rows.length + ' rows × ' + t.columns.length + ' columns' + (t.rows.length > MAX ? ' (showing first ' + MAX + ')' : '')
+        let filter = S.pvFilter && S.pvFilter.sel === S.sel ? S.pvFilter : null
+        // "Show these rows" of Change type looks at the table BEFORE the step
+        const shown = filter && filter.before && prev ? prev : t
+        if (filter && filter.before && !prev) filter = null
+        const total = shown.rows.length
+        // which rows to draw: all, or the first 150 + the last 50 of a long table, or only the rows of "Show rows"
+        let idx = []
+        let gapAfter = -1, hidden = 0
+        if (filter) idx = filter.rows.filter(r => r < total).slice(0, PV_HEAD + PV_TAIL)
+        else if (total <= PV_HEAD + PV_TAIL) for (let i = 0; i < total; i++) idx.push(i)
+        else {
+            for (let i = 0; i < PV_HEAD; i++) idx.push(i)
+            gapAfter = PV_HEAD - 1
+            hidden = total - PV_HEAD - PV_TAIL
+            for (let i = total - PV_TAIL; i < total; i++) idx.push(i)
+        }
+        const was = prev && !filter ? ' (before this step: ' + prev.rows.length + ' × ' + prev.columns.length + ')' : ''
+        info.textContent = t.rows.length + ' rows × ' + t.columns.length + ' columns' + (hidden ? ' · first ' + PV_HEAD + ' and last ' + PV_TAIL + ' shown' : '')
+        info.title = info.textContent + was
+        if (filter) {
+            const n = filter.rows.length
+            body.appendChild(h('div', { class: 'pv-filter', id: 'pvFilter' },
+                h('span', { text: 'Showing ' + Math.min(n, idx.length) + ' of ' + total + ' rows' + (filter.before ? ' before this step' : '') + ': rows with ' + filter.what + (n > idx.length ? ' (first ' + idx.length + ' of ' + n + ')' : '') + ' · ' }),
+                h('button', { class: 'link', id: 'pvClear', text: 'Clear', title: 'Show all rows again', onclick: () => { S.pvFilter = null; renderPreview() } })))
+        }
+        // cells this step changed (only when the rows still line up with the table before the step)
+        let changedCol = null
+        const lined = !filter && prev && prev.rows.length === t.rows.length
+        const prevCol = lined ? t.columns.map(c => prev.columns.indexOf(c)) : null
         const table = h('table', { class: 'grid' })
         const hr = h('tr', null, h('th', { class: 'rn', text: '#' }))
-        t.columns.forEach(c => {
-            const th = h('th', { class: prev && prev.columns.indexOf(c) < 0 ? 'new' : '', title: c + '\nRight-click (or ▾) for sort, filter, rename, remove, change type, group by…' },
-                h('span', { class: 'hn', text: c }),
-                h('button', { class: 'hmenu', text: '▾', title: 'Column menu', onclick: ev => { ev.stopPropagation(); const r = ev.target.getBoundingClientRect(); colMenu(c, r.left, r.bottom + 2) } }))
+        const ths = []
+        shown.columns.forEach(c => {
+            const isNew = shown === t && prev && prev.columns.indexOf(c) < 0
+            const th = h('th', { class: isNew ? 'new' : '', title: c + '\nRight-click (or ▾) for sort, filter, rename, remove, change type, group by…' },
+                h('span', { class: 'hn', text: flatName(c) }),
+                h('button', { class: 'hmenu', text: '▾', title: 'Column menu', 'aria-label': 'Menu for column ' + flatName(c), onclick: ev => { ev.stopPropagation(); const r = ev.target.getBoundingClientRect(); colMenu(c, r.left, r.bottom + 2) } }))
             th.addEventListener('contextmenu', ev => { ev.preventDefault(); colMenu(c, ev.clientX, ev.clientY) })
             hr.appendChild(th)
+            ths.push(th)
         })
         const thead = h('thead', null, hr)
-        if (S.showProfile) thead.appendChild(profileRow(t))
+        if (S.showProfile && shown === t) thead.appendChild(profileRow(t))
         table.appendChild(thead)
         const tb = h('tbody')
-        t.rows.slice(0, MAX).forEach((r, i) => {
-            const tr = h('tr', null, h('td', { class: 'rn', text: String(i + 1) }))
-            r.forEach((v, j) => {
-                let cls = '', txt
-                if (E.isBlank(v)) { cls = 'null'; txt = 'null' }
-                else if (typeof v === 'number') {
-                    cls = 'n'
-                    txt = looksDate(t.formats[j]) ? serialToDate(v) : String(Math.round(v * 1e10) / 1e10)
-                    const f = t.formats[j]
-                    if (f && !/^general$/i.test(f)) { // show it the way the number format will show it
-                        try {
-                            const ft = E.formatSample(v, f)
-                            if (/ \(red\)$/.test(ft)) { cls += ' red'; txt = ft.slice(0, -6) } else txt = ft
-                        } catch (e) { /* keep the plain value */ }
-                    }
+        const changedIn = {}
+        idx.forEach((ri, k) => {
+            const r = shown.rows[ri]
+            const tr = h('tr', null, h('td', { class: 'rn', text: String(ri + 1) }))
+            for (let j = 0; j < shown.columns.length; j++) {
+                const v = r[j]
+                const c = cellText(v, shown.formats[j])
+                let cls = c.cls
+                if (filter && filter.mark[ri + ',' + j]) cls += ' mark'
+                if (lined && prevCol[j] >= 0) {
+                    const old = prev.rows[ri][prevCol[j]]
+                    if (old !== v && !(E.isBlank(old) && E.isBlank(v))) { cls += ' chg'; changedIn[j] = true }
                 }
-                else if (typeof v === 'boolean') txt = v ? 'TRUE' : 'FALSE'
-                else if (E.isErrorValue(v)) { cls = 'errv'; txt = v }
-                else txt = String(v)
-                const td = h('td', { class: cls, text: txt, title: txt })
-                td.addEventListener('contextmenu', ev => { ev.preventDefault(); colMenu(t.columns[j], ev.clientX, ev.clientY, v) })
+                const td = h('td', { class: cls, text: c.txt, title: cls.indexOf(' chg') >= 0 ? c.txt + '\nBefore this step: ' + cellText(prev.rows[ri][prevCol[j]], prev.formats[prevCol[j]]).txt : c.txt })
+                td.addEventListener('contextmenu', ev => { ev.preventDefault(); colMenu(shown.columns[j], ev.clientX, ev.clientY, v) })
                 tr.appendChild(td)
-            })
+            }
             tb.appendChild(tr)
+            if (k === gapAfter && hidden) tb.appendChild(h('tr', { class: 'gap' }, h('td', { class: 'rn', text: '…' }),
+                h('td', { colspan: String(shown.columns.length), text: '… ' + hidden + ' rows not shown (rows ' + (PV_HEAD + 1) + ' to ' + (total - PV_TAIL) + ') …' })))
         })
         table.appendChild(tb)
-        if (!t.rows.length) body.appendChild(h('div', { class: 'pv-empty', text: 'The table has no rows at this step.' }))
+        if (!total) body.appendChild(h('div', { class: 'pv-empty', text: 'The table has no rows at this step.' }))
         body.appendChild(table)
+        // after a change: bring the new (or changed) column into view and flash it once
+        let target = -1
+        if (filter && filter.col !== undefined && filter.col !== null) target = shown.columns.indexOf(filter.col)
+        else if (S.flashNext && prev && shown === t) {
+            for (let j = t.columns.length - 1; j >= 0 && target < 0; j--) if (prev.columns.indexOf(t.columns[j]) < 0) target = j
+            if (target < 0) { const ch = Object.keys(changedIn); if (ch.length && ch.length <= 3) target = +ch[0] }
+        }
+        const flash = S.flashNext
+        S.flashNext = false
+        body.scrollLeft = keepLeft
+        if (target >= 0 && ths[target]) {
+            const th = ths[target]
+            const left = th.offsetLeft, right = left + th.offsetWidth
+            if (right > body.scrollLeft + body.clientWidth || left < body.scrollLeft + 40) body.scrollLeft = Math.max(0, right - body.clientWidth + 24)
+            if (flash || filter) { th.classList.add('flash'); setTimeout(() => th.classList.remove('flash'), 1200) }
+        }
     }
 
     // Column profile under the headers: a filled / blank / error bar, distinct count, min / max.
@@ -1983,7 +2150,7 @@
     }
     function profileRow(t) {
         const tr = h('tr', { class: 'prof' }, h('th', { class: 'rn', title: 'Column profile (whole table, not only the rows shown)', text: 'ⓘ' }))
-        E.profileTable(t).forEach((p, j) => {
+        profileOf(t).forEach((p, j) => {
             const n = p.rows || 1
             const pct = x => (Math.round(x / n * 1000) / 10) + '%'
             const filled = p.rows - p.blanks - p.errors
@@ -2008,8 +2175,10 @@
 
     function recompute() {
         status('Calculating…', 'busy')
+        const t0 = Date.now()
+        if (S.pvFilter && S.pvFilter.sel !== S.sel) S.pvFilter = null
         try {
-            S.res = R.preview(wb(), S.query, S.queries)
+            S.res = R.preview(wb(), S.query, S.queries, S.cache)
             if (S.res.error) {
                 const st = S.res.errorStep >= 0 ? S.query.steps[S.res.errorStep] : null
                 status((S.res.errorStep === -1 ? 'Source' : 'Step ' + (S.res.errorStep + 1)) + ': ' + E.explainError(S.res.errorObj || S.res.error, st).reason, 'error')
@@ -2024,6 +2193,30 @@
         }
         renderSteps()
         renderPreview()
+        S.lastMs = Date.now() - t0
+        if (typeof API.onPreview === 'function') setTimeout(() => { try { API.onPreview() } catch (e) { /* an add-on must never break the editor */ } }, 0)
+    }
+
+    // Read the source data again (the preview keeps it while you edit, so typing stays quick).
+    function reloadData(quiet) {
+        R.dropCache(S.cache)
+        IO.setFileCache(true)
+        S.fileItems = {}
+        recompute()
+        renderForm()
+        if (!quiet) status('Read the data again.', 'ok')
+    }
+    function bindReload() {
+        const b = document.getElementById('btnReload')
+        if (b) b.onclick = () => reloadData(false)
+        // back in this window after working on the sheet: check if the data changed
+        window.addEventListener('focus', () => {
+            clearTimeout(S.focusTimer)
+            S.focusTimer = setTimeout(() => {
+                if (S.timer) return
+                try { if (R.cacheChanged(wb(), S.cache)) reloadData(true) } catch (e) { /* ignore */ }
+            }, 150)
+        })
     }
 
     // ---------- header (name) and the Load window ----------
@@ -2363,6 +2556,7 @@
 
     function doLoad() {
         IO.setFileCache(true) // empties the file cache: Load reads the files fresh
+        R.dropCache(S.cache)
         status('Loading…', 'busy')
         setTimeout(() => {
             try {
@@ -2382,7 +2576,12 @@
     // "Minimise": keep the unsaved query and close the window. The Queries panel offers "Continue editing".
     function minimise() {
         readHeader()
+        flushPending()
         const draft = { workbook: S.wbName, originalName: S.originalName, query: S.query, sel: S.sel, dirty: S.dirty, at: new Date().toISOString() }
+        try { // Undo still works after "Continue editing" (left out when it is very big)
+            const hj = JSON.stringify(S.hist)
+            if (hj.length < 400000) { draft.hist = S.hist; draft.hpos = S.hpos }
+        } catch (e) { /* ignore */ }
         try { app().PluginStorage.setItem('pq_draft', JSON.stringify(draft)) } catch (e) { status('Could not keep your changes: ' + e.message, 'error'); return }
         R.notifyChanged()
         window.__pqMinimised = true
@@ -2538,6 +2737,7 @@
                 S.originalName = draft.originalName || ''
                 S.sel = draft.sel || 0
                 S.dirty = !!draft.dirty
+                if (Array.isArray(draft.hist)) S.draftHist = { hist: draft.hist, hpos: draft.hpos || 0 }
                 try { app().PluginStorage.setItem('pq_draft', '') } catch (e) { /* ignore */ }
                 R.notifyChanged()
             } else if (found) {
@@ -2565,6 +2765,7 @@
         S.showProfile = !(function () { try { return window.localStorage.getItem('pq_profile') === '0' } catch (e) { return false } })()
         bindProfileToggle()
         bindUndo()
+        bindReload()
         document.addEventListener('click', ev => { const m = document.getElementById('colMenu'); if (m && !m.contains(ev.target)) closeColMenu() })
         document.addEventListener('keydown', ev => { if (ev.key === 'Escape') closeColMenu() })
         recompute()
@@ -2577,6 +2778,8 @@
         document.addEventListener('click', chipSoon, true)
     }
 
-    window.PQEditor = { state: S, recompute, renderForm, undo, redo, colMenu }
+    API.state = S; API.recompute = recompute; API.renderForm = renderForm; API.renderPreview = renderPreview; API.undo = undo; API.redo = redo
+    API.colMenu = colMenu; API.addStep = addStep; API.addSteps = addSteps; API.changed = changed; API.status = status; API.h = h
+    API.reloadData = reloadData; API.flatName = flatName; API.selectStep = selectStep; API.showRows = showRows
     init()
 })()

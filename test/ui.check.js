@@ -99,7 +99,7 @@ const init = mock + `
     const kinds = await page.$$eval('#ldKinds .kind', ks => ks.map(k => k.dataset.kind + (k.classList.contains('on') ? '*' : '')))
     await page.screenshot({ path: path.join(shots, 'editor-load-dialog.png') })
     console.log('load kinds:', kinds.join(','))
-    if (kinds.join(',') !== 'table*,pivot,range,none') errors.push('Load window kinds wrong: ' + kinds.join(','))
+    if (kinds.join(',') !== 'table*,pivot,report,range,none') errors.push('Load window kinds wrong: ' + kinds.join(','))
     await page.click('#ldGo')
     await page.waitForFunction(() => window.__pqLoaded === true, null, { timeout: 5000 })
     const out = await page.evaluate(() => {
@@ -307,7 +307,7 @@ const init = mock + `
     await page.click('#btnAdd')
     const reopened = await visItems()
     console.log('menu items visible: closed', closedCount, '| Rows open', rowsOpen, '| search "date":', found.join(','), '| reopened', reopened)
-    if (closedCount !== 0 || rowsOpen !== 8 || reopened !== 8 || found.indexOf('changetype') < 0) errors.push('menu groups do not open / close as expected')
+    if (closedCount !== 0 || rowsOpen !== 9 || reopened !== 9 || found.indexOf('changetype') < 0) errors.push('menu groups do not open / close as expected')
     await page.mouse.click(1150, 740)
 
     // 5g. v2.0: column menu, undo / redo, profile, cell filter, error help, if / then, append matching, templates, CSV source
