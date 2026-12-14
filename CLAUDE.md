@@ -1,7 +1,7 @@
 # Power Query Lite for WPS – notes for Claude
 
 A WPS Spreadsheets **JS add-in** (wpsjs, plain JS, no framework, no bundling) that works like Excel Power Query.
-User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.1.1**.
+User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.2.0**.
 
 ## How the user likes to work
 - Use **simple English**.
@@ -29,6 +29,10 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.1.1**.
 - `js/report.js` – the **Report** (our own pivot, load kind `report`, spec `q.report`): `buildReport(table, spec)` gives a block of cells
   (`cells, rowKinds, numFormats, formulas…`), `stylePlan`, `defaultReport`, `bqReport`. Pure logic. Written by wpsio `writeReport` (normal cells,
   never over user cells), builder UI in `ui/reportui.js` (inside the Load window, draft in `S.reportDraft`).
+- `js/bqpage.js` – **BQ page** (v2.2.0): the Report laid out like a printed bill, `q.report = { layout: 'bq', bq: {section, headings, item, desc, unit, area, qty, qtyCols, total, rate, amount, hideAreas, title, …} }`.
+  `build(table, bq)` gives the same block as `buildReport` plus `rep.bq`; `look(rep)` = boxes / borders / merges / widths (used by wpsio `bqDress` and the preview);
+  `guess(table)` finds the columns by name. `buildReport` hands over when `layout === 'bq'`. Target = the user's PDF "P63C-03B-BQ" (fixture `test/bq-pdf.js`).
+  Report builder drag = own mouse drag (`dragStart` / `dropInto` in `ui/reportui.js`), NOT HTML5 drag and drop (does not work in the WPS dialog).
 - `js/health.js` – **Health check**: `checkTable(table)` gives `{score, findings:[{id, level, title, detail, rows, safe, fix:{label, steps}}]}`,
   `fixAllSafe(table)`. Plain rules, no AI. UI in `ui/insight.js` (Health chip + card, "Steps in words", "Share query" = text starting `PQLITE-QUERY v1`).
 - `js/wpsio.js` – WPS object model: read sources (skips empty rows above the header), write output, evaluate formulas
@@ -47,8 +51,8 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.1.1**.
 - `install/` – Windows (PowerShell) / Linux installers, `check-windows.ps1` diagnostic.
   Add-ons use `window.PQEditor` (API at the end of editor.js: `state, addSteps, showRows, selectStep, changed, undo, onPreview, h…`).
   Preview cache: `R.makeCache()` / `R.preview(wb, q, queries, cache)` re-runs only from the first changed step (`S.cache`; Reload drops it).
-- `test/` – `mock-wps.js` (fake WPS object model); Node: `engine`, `runner`, `fixes`, `steps21`, `report`, `health`, `watch` `.test.js` (`npm test`);
-  Playwright: `ui.check.js`, `ui.fixes.js`, `ui.steps21.js`, `ui.report.js`, `ui.health.js`, `ui.window.js` (`npm run test:ui`), helpers `ui-lib.js`, `make-bq.js` (messy BQ maker).
+- `test/` – `mock-wps.js` (fake WPS object model); Node: `engine`, `runner`, `fixes`, `steps21`, `report`, `health`, `watch`, `bqpage` `.test.js` (`npm test`);
+  Playwright: `ui.check.js`, `ui.fixes.js`, `ui.steps21.js`, `ui.report.js`, `ui.health.js`, `ui.window.js`, `ui.bqpage.js` (`npm run test:ui`), helpers `ui-lib.js`, `make-bq.js` (messy BQ maker).
 
 ## Rules when changing code
 - Run `npm test` (Node, no install needed) and `npm run test:ui` (needs Playwright) before saying it works.
@@ -75,4 +79,5 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.1.1**.
 - v2.1.0 not yet tested in real WPS: Report on the sheet (IndentLevel, borders, column widths, =SUBTOTAL formulas), drag and drop of
   fields in the Report builder, clipboard copy in "Steps in words" / "Share query" (falls back to select + Ctrl+C).
 - v2.1.1 not yet tested in real WPS: the timer in the hidden ribbon page, per-field PivotTable layout (`LayoutForm`, `LayoutCompactRow`, `RepeatLabels`, `Subtotals`), re-opening the editor in a new size.
+- v2.2.0 not yet tested in real WPS: BQ page on the sheet (merged header cells, borders, `PageSetup.PrintTitleRows`, row AutoFit with wrapped text), mouse drag in the Report builder.
 - Possible next features: database / web sources, charts from a Report, report filters (slicers), scheduled refresh.

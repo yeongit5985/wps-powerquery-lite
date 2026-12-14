@@ -22,6 +22,10 @@ const sheetText = page => page.$$eval('#ldReport .rp-sheet tr', trs => trs.map(t
     if (kinds !== 'table,pivot,report,range,none') bad('load kinds: ' + kinds)
     await page.click('#ldKinds label[data-kind="report"]')
     await page.waitForSelector('#ldReport .rp-sheet')
+    // this table is a bill, so it starts as a BQ page; the checks below are for "My own report"
+    if (!(await page.$('#rpKindBQ.on'))) bad('a bill should start as a BQ page')
+    await page.click('#rpKindOwn')
+    await page.waitForSelector('#ldReport .rp-zone[data-zone="rows"]')
     // a report is there at once (made for me)
     let rows = await sheetText(page)
     console.log('first report:'); rows.forEach(r => console.log('   ' + r))
@@ -53,7 +57,8 @@ const sheetText = page => page.$$eval('#ldReport .rp-sheet tr', trs => trs.map(t
     rows = await sheetText(page)
     if (!/^Walls/.test(rows[2] || rows[1])) bad('largest first: ' + rows.join(' / '))
     // drag Description into Rows
-    await page.dragAndDrop('#ldReport .rp-fields .chip:has-text("Description")', '#ldReport .rp-zone[data-zone="rows"]')
+    const rz = await page.locator('#ldReport .rp-zone[data-zone="rows"]').boundingBox()
+    await page.dragAndDrop('#ldReport .rp-fields .chip:has-text("Description")', '#ldReport .rp-zone[data-zone="rows"]', { targetPosition: { x: 60, y: rz.height - 6 } }) // below Section
     d = await page.evaluate(() => JSON.parse(JSON.stringify(PQEditor.state.reportDraft)))
     if (d.rows.join() !== 'Section,Description') bad('drag to Rows: ' + d.rows.join())
     // look
@@ -68,6 +73,8 @@ const sheetText = page => page.$$eval('#ldReport .rp-sheet tr', trs => trs.map(t
     await page.click('#btnLoad')
     await page.click('#ldKinds label[data-kind="report"]')
     await page.waitForSelector('#ldReport .rp-sheet')
+    await page.click('#rpKindOwn')
+    await page.waitForSelector('#ldReport .rp-zone[data-zone="rows"]')
     await page.fill('#outSheet', 'Summary')
     await page.fill('#outCell', 'B2')
     await page.click('#ldGo')

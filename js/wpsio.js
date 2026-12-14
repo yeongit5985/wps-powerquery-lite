@@ -1142,6 +1142,7 @@
         }
         if (!ws || !lastOutput.address) return
         if (lastOutput.table) unlistOwn(ws, lastOutput)
+        if (lastOutput.kind === 'report') try { ws.Range(lastOutput.address).UnMerge() } catch (e) { /* no merged cells, or not supported */ }
         try { ws.Range(lastOutput.address).Clear() } catch (e) { /* ignore */ }
     }
 
@@ -1196,6 +1197,50 @@
      * with number formats and the style (q.pivotStyle, by row kind). It is rebuilt on every refresh.
      * Returns { sheet, address, kind: 'report' }.
      */
+    // The look of a BQ page: font, column widths, wrapped descriptions, bold / underlined titles, lines between the columns,
+    // the header on every printed page, one page wide.
+    function bqDress(ws, rep, R, whole, c1, c2, r1, userStyle) {
+        const BQP = PQ.bqpage || require('./bqpage.js')
+        const lk = BQP.look(rep)
+        const b = rep.bq, lastR = rep.rows - 1, lastC = rep.cols - 1
+        const font = userStyle && userStyle.font ? String(userStyle.font) : 'Arial'
+        const size = userStyle && parseFloat(userStyle.size) > 0 ? parseFloat(userStyle.size) : 9
+        try { whole.Font.Name = font } catch (e) { /* ignore */ }
+        try { whole.Font.Size = size } catch (e) { /* ignore */ }
+        try { whole.VerticalAlignment = -4160 } catch (e) { /* ignore */ }          // top
+        lk.widths.forEach((w, c) => { try { R(0, c, lastR, c).ColumnWidth = w } catch (e) { /* ignore */ } })
+        if (lastR >= rep.headRows) { try { R(rep.headRows, lk.wrapCol, lastR, lk.wrapCol).WrapText = true } catch (e) { /* ignore */ } }
+        try { R(b.headTop, 0, rep.headRows - 1, lastC).WrapText = true; R(b.headTop, 0, rep.headRows - 1, lastC).VerticalAlignment = -4108 } catch (e) { /* ignore */ }
+        const H = { left: -4131, center: -4108, right: -4152 }
+        lk.boxes.forEach(x => {
+            const rng = R(x.r1, x.c1, x.r2, x.c2)
+            if (x.part) fmtPart(rng, x.part)
+            if (x.align) try { rng.HorizontalAlignment = H[x.align] } catch (e) { /* ignore */ }
+        })
+        lk.merges.forEach(m => { try { R(m.r1, m.c1, m.r2, m.c2).Merge() } catch (e) { /* ignore */ } })
+        const line = (rng, i, on) => {
+            let bd = null
+            try { bd = rng.Borders.Item(i) } catch (e) { try { bd = rng.Borders(i) } catch (e2) { bd = null } }
+            if (!bd) return
+            try { bd.LineStyle = on ? 1 : -4142 } catch (e) { /* ignore */ }
+            if (on) try { bd.Weight = 2 } catch (e) { /* ignore */ }
+        }
+        lk.borders.forEach(x => {
+            const rng = R(x.r1, x.c1, x.r2, x.c2)
+            if (x.kind === 'grid') setBorders(rng, 'thin')
+            else if (x.kind === 'cols') { [7, 8, 9, 10, 11].forEach(i => line(rng, i, true)); line(rng, 12, false) }
+            else if (x.kind === 'topbottom') { line(rng, 8, true); line(rng, 9, true) }
+        })
+        try { whole.EntireRow.AutoFit() } catch (e) { /* ignore */ }
+        // printing: the header on every page, one page wide
+        try {
+            const ps = ws.PageSetup
+            try { ps.PrintTitleRows = '$' + (r1 + b.headTop) + ':$' + (r1 + rep.headRows - 1) } catch (e) { /* ignore */ }
+            try { ps.PrintArea = '$' + E.colLetter(c1) + '$' + r1 + ':$' + E.colLetter(c2) + '$' + (r1 + lastR) } catch (e) { /* ignore */ }
+            try { ps.Zoom = false; ps.FitToPagesWide = 1; ps.FitToPagesTall = false } catch (e) { /* ignore */ }
+        } catch (e) { /* no page setup here */ }
+    }
+
     function writeReport(wb, query, table, lastOutput, output) {
         const RP = reportLib()
         if (!query || !query.report) throw new Error('Report: no report is set up for this query yet. Open the query (Edit), click Load… and choose the fields.')
@@ -1216,6 +1261,7 @@
             if (!ws) ws = addSheet(wb, sheetName, false)
             const R = (ra, ca, rb, cb) => ws.Range(rangeAddr(c1 + ca, r1 + ra, c1 + cb, r1 + rb))
             const whole = ws.Range(address)
+            try { whole.UnMerge() } catch (e) { /* ignore */ }
             try { whole.Clear() } catch (e) { /* ignore */ }
 
             // indent: the cell property when this WPS has it, else spaces in front of the label
@@ -1247,6 +1293,10 @@
                 try { R(f.r, f.c, f.r, f.c).Formula = RP.formulaText(f, r1, c1) } catch (e) { /* ignore */ }
             })
 
+            if (rep.bq) { // the BQ page has its own look (like the printed bill)
+                bqDress(ws, rep, R, whole, c1, c2, r1, query.pivotStyle)
+                return { sheet: String(ws.Name), address: address, kind: 'report' }
+            }
             // style
             if (style.font) { try { whole.Font.Name = String(style.font) } catch (e) { /* ignore */ } }
             const sz = parseFloat(style.size)

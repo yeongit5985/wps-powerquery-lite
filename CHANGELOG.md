@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.2.0
+**BQ page: the Report laid out like a printed Bill of Quantities** (Load… → Report → **BQ page**)
+- One click gives the page of a printed bill: `Item | Description | Unit | one quantity column for each area | Total | Rate | Amount`, with "Quantity" and "Contract" above the columns.
+- Section title in bold and underlined, with its letter in the Item column: "A) STAIR FINISHES (Labour and Material)" becomes `A | STAIR FINISHES` and *(Labour and Material)* on the next line. The heading text (BQ Description) is underlined above its items. Items are numbered 1, 2, 3 … under their section ("A.1" is written as 1).
+- **To Collection** at the end of every section, and a **SUMMARY** of all sections with the TOTAL at the end.
+- The add-in finds the columns by their names (Section, BQ Description, Item, Description, Unit, Area, Qty, Total Qty, Rate, Amount). You can change each one in a list. It works with one row for each area (after Unpivot) and with one quantity column for each area.
+- Areas like "Unallocated" get no column of their own but still count in Total. Tick an area to show it.
+- **Real formulas**: Total `=SUM(areas)`, Amount `=ROUND(Total*Rate,2)`, To Collection and the Summary add up. A number in your data that does not agree is written as it is, and the window tells you how many.
+- On the sheet: Arial 9, column widths like the printed page, wrapped descriptions, lines between the columns, the header repeated on every printed page, one page wide. Optional title lines above the table.
+- A table that looks like a bill starts as a BQ page. **My own report** switches to Rows / Columns / Values.
+
+**Drag in the Report builder**
+- Drag a field into Rows, Columns or Values. Drag an item up or down to change the order, or into another box. A green line shows where it will go.
+- This is now done with the mouse directly, so it also works inside WPS (the browser's own drag and drop did not).
+
 ## 2.1.1
 Two fixes from real use in WPS.
 

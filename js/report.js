@@ -131,7 +131,7 @@
                 totals: v.totals === true || v.totals === false ? v.totals : undefined,
                 perColumn: v.perColumn === true || v.perColumn === false ? v.perColumn : undefined
             })),
-            layout: LAYOUTS[spec.layout] ? spec.layout : 'outline',
+            layout: LAYOUTS[spec.layout] || spec.layout === 'bq' ? spec.layout : 'outline',
             fieldLayout: spec.fieldLayout && typeof spec.fieldLayout === 'object' ? spec.fieldLayout : {},
             repeatLabels: !!spec.repeatLabels,
             subtotals: spec.subtotals && typeof spec.subtotals === 'object' ? spec.subtotals : {},
@@ -145,6 +145,8 @@
             totalsAsFormulas: !!spec.totalsAsFormulas
         }
         if (spec.indent === true || spec.indent === false) out.indent = spec.indent
+        if (out.layout === 'bq') out.bq = bqLib().normalize(spec.bq)                // the BQ page (js/bqpage.js) has its own settings
+        else if (spec.bq && typeof spec.bq === 'object') out.bq = spec.bq          // kept, so switching back and forth loses nothing
         return out
     }
 
@@ -204,9 +206,12 @@
         return e
     }
 
+    function bqLib() { return PQ.bqpage || require('./bqpage.js') }
+
     function buildReport(table, spec, opts) {
         opts = opts || {}
         const sp = normalizeSpec(spec)
+        if (sp.layout === 'bq') return bqLib().build(table, sp.bq)
         if (opts.style && opts.style.values && opts.style.values.zeroDash && sp.zeroAs === '0') sp.zeroAs = '-'
         const warnings = []
         const columns = table.columns, data = table.rows, n = data.length
@@ -791,6 +796,10 @@
     // The text of a total formula for a report whose top-left cell is at (top, left), both 1-based.
     function formulaText(f, top, left) {
         const col = c => E.colLetter(left + c)
+        if (f.fn === 'sumh') return '=SUM(' + col(f.c1) + (top + f.r) + ':' + col(f.c2) + (top + f.r) + ')'
+        if (f.fn === 'mul') return '=ROUND(' + col(f.a) + (top + f.r) + '*' + col(f.b) + (top + f.r) + ',2)'
+        if (f.fn === 'range') return '=SUM(' + col(f.c) + (top + f.r1) + ':' + col(f.c) + (top + f.r2) + ')'
+        if (f.fn === 'ref') return '=' + col(f.c) + (top + f.r1)
         if (f.fn === 'subtotal') return '=SUBTOTAL(9,' + col(f.c) + (top + f.r1) + ':' + col(f.c) + (top + f.r2) + ')'
         return '=SUM(' + f.cols.map(c => col(c) + (top + f.r)).join(',') + ')'
     }
@@ -946,6 +955,14 @@
     // Does the table look like a Bill of Quantities (has Section / BQ Description / Trade ... fields)?
     function looksLikeBQ(columns) { return (columns || []).some(c => HEADING_RE.test(oneLine(c))) }
 
+    // A BQ page (like the printed bill) with the columns found by their names.
+    function bqPageReport(table) { return { layout: 'bq', bq: bqLib().guess(table), rows: [], cols: [], values: [] } }
+    // Is this table a bill? It has a description, a quantity and a section or an item number.
+    function isBill(table) {
+        const g = bqLib().guess(table)
+        return !!(g.desc && (g.qty || g.qtyCols.length || g.total) && (g.section || g.item))
+    }
+
     // The classic BQ report: Section and BQ Description as headings, Description / Unit / Rate / Qty / Amount in columns.
     function bqReport(table) {
         const sp = defaultReport(table)
@@ -978,7 +995,7 @@
     PQ.report = {
         OPS, OP_HELP, SHOWS, LAYOUTS, HEADING_RE, MAX_CELLS, MAX_COLS, MAX_ROW_FIELDS, MAX_COL_FIELDS, DEFAULT_STYLE,
         buildReport, normalizeSpec, tidySpec, valueLabel, headingCount, formulaText, formatValue, zeroFormat,
-        stylePlan, styleFor, hasStyle, defaultReport, bqReport, looksLikeBQ, guessOp
+        stylePlan, styleFor, hasStyle, defaultReport, bqReport, bqPageReport, isBill, looksLikeBQ, guessOp
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.report
 })(typeof window !== 'undefined' ? window : globalThis)

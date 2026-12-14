@@ -452,3 +452,30 @@ body.win-sizing, body.win-sizing * { cursor: nwse-resize !important; user-select
 .ins-text.short { height: 84px; }
 .ins-k { font-weight: 600; margin: 10px 0 4px; }
 .ins-ghost { position: fixed; left: -999px; top: 0; }
+
+/* Report: BQ page / My own report switch, BQ page form and preview, drag with the mouse */
+.rp-kind { display: flex; align-items: center; gap: 0; margin-bottom: 10px; }
+.rp-kind .seg { border-radius: 0; margin: 0; padding: 6px 16px; font-weight: 600; }
+.rp-kind .seg:first-child { border-radius: 10px 0 0 10px; }
+.rp-kind .seg:nth-child(2) { border-radius: 0 10px 10px 0; border-left: none; margin-right: 12px; }
+.rp-kind .seg.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.rp-orow.top { align-items: flex-start; }
+.rp-areas { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto; }
+.rp-title { flex: 1 1 auto; min-width: 0; font-size: 12px; resize: vertical; }
+#bqForm .rp-zone .rp-orow:last-child { margin-bottom: 0; }
+.rp-paper.bqpaper { padding: 12px; }
+.rp-sheet.bq { table-layout: fixed; font-family: Arial, Helvetica, sans-serif; font-size: 11px; }
+.rp-sheet.bq td { border: none; white-space: pre-wrap; overflow: visible; text-overflow: clip; vertical-align: top; padding: 2px 5px; max-width: none; line-height: 1.25; }
+.rp-sheet.bq tr.k-blank td { height: 8px; padding: 0; }
+.rp-sheet.bq tr.k-head td { vertical-align: middle; font-size: 10px; }
+.rp-sheet.bq td.nowrap { white-space: nowrap; }
+.rp-sheet.bq td.b-l { border-left: 1px solid #1c1917; }
+.rp-sheet.bq td.b-r { border-right: 1px solid #1c1917; }
+.rp-sheet.bq td.b-t { border-top: 1px solid #1c1917; }
+.rp-sheet.bq td.b-b { border-bottom: 1px solid #1c1917; }
+.rp-grip { border: none; background: none; color: var(--muted); cursor: grab; padding: 0 4px 0 0; font-size: 12px; letter-spacing: -2px; min-width: 0; }
+.rp-item .rp-l1 { cursor: grab; }
+.rp-item.drag-src { opacity: .4; }
+.rp-ghost { position: fixed; z-index: 200; pointer-events: none; background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 600; box-shadow: var(--shadow-big); white-space: nowrap; }
+.rp-mark { position: fixed; z-index: 199; pointer-events: none; height: 3px; border-radius: 2px; background: var(--accent); display: none; }
+body.rp-dragging, body.rp-dragging * { cursor: grabbing !important; user-select: none; }
