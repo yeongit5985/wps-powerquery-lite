@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <title>Query editor</title>
     <script>(function(){var t='light';try{var c=localStorage.getItem('pq_theme');t=(c==='light'||c==='dark')?c:((window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light')}catch(e){}document.documentElement.setAttribute('data-theme',t)})()</script>
-    <link rel="stylesheet" href="style.css?v=2.1.0">
-    <link rel="stylesheet" href="editor.css?v=2.1.0">
+    <link rel="stylesheet" href="style.css?v=2.1.1">
+    <link rel="stylesheet" href="editor.css?v=2.1.1">
 </head>
 <body>
     <div class="app">
@@ -24,6 +24,14 @@
                     <button id="btnCancel" title="Close this window">Close</button>
                     <hr>
                     <button id="btnTheme" title="Light, dark, or same as Windows (key: T)">◐ Theme</button>
+                    <hr>
+                    <div class="menu-label" title="The size is remembered. You can also drag the corner at the bottom right of this window.">Window size</div>
+                    <div id="winSizes" class="menu-sizes">
+                        <button data-size="small" title="1000 × 640">Small</button>
+                        <button data-size="medium" title="1180 × 760">Medium</button>
+                        <button data-size="large" title="1440 × 900 (or as big as the screen allows)">Large</button>
+                        <button data-size="fit" title="As big as the screen">Fit screen</button>
+                    </div>
                 </div>
             </div>
         </header>
@@ -65,6 +73,8 @@
         <footer id="status" class="status"><span id="statusText" class="st-text"></span><span id="hint" class="st-hint">Right-click a column for more · Ctrl+Z undo · Ctrl+Y redo · T theme</span></footer>
     </div>
 
+    <div id="winGrip" class="win-grip" title="Drag to change the window size (double-click: fit the screen)"></div>
+    <div id="winGhost" class="win-ghost hidden"></div>
     <div id="loadDlg" class="overlay hidden">
         <div class="dlg" role="dialog" aria-labelledby="ldTitle">
             <h2 id="ldTitle">Load to</h2>
@@ -86,15 +96,15 @@
         </div>
     </div>
 
-    <script src="../js/util.js?v=2.1.0"></script>
-    <script src="../js/engine.js?v=2.1.0"></script>
-    <script src="../js/report.js?v=2.1.0"></script>
-    <script src="../js/health.js?v=2.1.0"></script>
-    <script src="../js/wpsio.js?v=2.1.0"></script>
-    <script src="../js/runner.js?v=2.1.0"></script>
-    <script src="shell.js?v=2.1.0"></script>
-    <script src="editor.js?v=2.1.0"></script>
-    <script src="reportui.js?v=2.1.0"></script>
-    <script src="insight.js?v=2.1.0"></script>
+    <script src="../js/util.js?v=2.1.1"></script>
+    <script src="../js/engine.js?v=2.1.1"></script>
+    <script src="../js/report.js?v=2.1.1"></script>
+    <script src="../js/health.js?v=2.1.1"></script>
+    <script src="../js/wpsio.js?v=2.1.1"></script>
+    <script src="../js/runner.js?v=2.1.1"></script>
+    <script src="shell.js?v=2.1.1"></script>
+    <script src="editor.js?v=2.1.1"></script>
+    <script src="reportui.js?v=2.1.1"></script>
+    <script src="insight.js?v=2.1.1"></script>
 </body>
 </html>

@@ -2342,7 +2342,7 @@
             tbl.appendChild(tr)
         })
         box.appendChild(h('div', { class: 'ld-fwrap' }, tbl))
-        box.appendChild(h('div', { class: 'help', text: 'Drag the fields into Rows / Columns / Values in the WPS PivotTable panel as usual. These settings are applied on every Load and Refresh (and right after you drag a field, where WPS allows). "(as set in WPS)" leaves that setting alone.' }))
+        box.appendChild(h('div', { class: 'help', text: 'Drag the fields into Rows / Columns / Values in the WPS PivotTable panel as usual. The layout and the style are put on again by themselves a moment after you drag a field (within about 2 seconds), and on every Load and Refresh. "(as set in WPS)" leaves that setting alone.' }))
         box.appendChild(h('div', { id: 'ldStyle', class: 'ld-style' }))
         renderStyle()
     }
@@ -2593,6 +2593,14 @@
 
     // "Minimise": keep the unsaved query and close the window. The Queries panel offers "Continue editing".
     function minimise() {
+        if (!keepDraft()) return
+        R.notifyChanged()
+        window.__pqMinimised = true
+        closeWindow()
+    }
+
+    // Keep the unsaved query in "pq_draft" (for Minimise, and for opening the window again in another size).
+    function keepDraft() {
         readHeader()
         flushPending()
         const draft = { workbook: S.wbName, originalName: S.originalName, query: S.query, sel: S.sel, dirty: S.dirty, at: new Date().toISOString() }
@@ -2600,13 +2608,78 @@
             const hj = JSON.stringify(S.hist)
             if (hj.length < 400000) { draft.hist = S.hist; draft.hpos = S.hpos }
         } catch (e) { /* ignore */ }
-        try { app().PluginStorage.setItem('pq_draft', JSON.stringify(draft)) } catch (e) { status('Could not keep your changes: ' + e.message, 'error'); return }
-        R.notifyChanged()
-        window.__pqMinimised = true
-        closeWindow()
+        try { app().PluginStorage.setItem('pq_draft', JSON.stringify(draft)) } catch (e) { status('Could not keep your changes: ' + e.message, 'error'); return false }
+        return true
+    }
+
+    // ---------- window size ----------
+    // WPS gives a dialog a fixed size. To change it we try window.resizeTo; where WPS does not allow that,
+    // the editor keeps its work (like Minimise) and the add-in opens it again in the new size.
+    function markWinSize() {
+        const c = pqWinChoice()
+        Array.prototype.forEach.call(document.querySelectorAll('#winSizes button'), b => b.classList.toggle('on', b.getAttribute('data-size') === c.mode))
+    }
+
+    function setWinSize(choice) {
+        const before = pqWinChoice()
+        pqSetWinChoice(choice)
+        markWinSize()
+        const want = pqWinSize(choice)
+        if (Math.abs(want.w - window.innerWidth) < 8 && Math.abs(want.h - window.innerHeight) < 8) return
+        const w0 = window.innerWidth, h0 = window.innerHeight
+        try { window.resizeTo(want.w + (window.outerWidth - w0), want.h + (window.outerHeight - h0)) } catch (e) { /* not allowed */ }
+        setTimeout(() => {
+            if (window.innerWidth !== w0 || window.innerHeight !== h0) return // it worked
+            // open again in the new size, with everything as it is now
+            if (!keepDraft()) { pqSetWinChoice(before); markWinSize(); return }
+            try { app().PluginStorage.setItem('pq_reopen', JSON.stringify({ workbook: S.wbName, query: S.originalName || '', at: Date.now() })) } catch (e) { /* the panel shows "Continue editing" */ }
+            R.notifyChanged()
+            window.__pqMinimised = true
+            closeWindow()
+        }, 150)
+    }
+
+    function bindWinSize() {
+        markWinSize()
+        Array.prototype.forEach.call(document.querySelectorAll('#winSizes button'), b => {
+            b.onclick = () => setWinSize({ mode: b.getAttribute('data-size') })
+        })
+        const grip = document.getElementById('winGrip'), ghost = document.getElementById('winGhost')
+        if (!grip || !ghost) return
+        grip.ondblclick = () => setWinSize({ mode: 'fit' })
+        grip.addEventListener('mousedown', ev => {
+            if (ev.button !== 0) return
+            ev.preventDefault()
+            const x0 = ev.screenX, y0 = ev.screenY, w0 = window.innerWidth, h0 = window.innerHeight
+            const max = pqWinMax()
+            let w = w0, h = h0, moved = false
+            const label = document.createElement('span')
+            ghost.innerHTML = ''
+            ghost.appendChild(label)
+            const move = e => {
+                w = Math.round(Math.min(max.w, Math.max(PQ_WIN_MIN[0], w0 + e.screenX - x0)))
+                h = Math.round(Math.min(max.h, Math.max(PQ_WIN_MIN[1], h0 + e.screenY - y0)))
+                if (Math.abs(w - w0) > 4 || Math.abs(h - h0) > 4) moved = true
+                ghost.classList.toggle('hidden', !moved)
+                ghost.style.width = Math.min(w, w0) + 'px'
+                ghost.style.height = Math.min(h, h0) + 'px'
+                label.textContent = w + ' × ' + h + (w > w0 || h > h0 ? '  (bigger: let go to apply)' : '')
+            }
+            const up = () => {
+                document.removeEventListener('mousemove', move, true)
+                document.removeEventListener('mouseup', up, true)
+                document.body.classList.remove('win-sizing')
+                ghost.classList.add('hidden')
+                if (moved) setWinSize({ mode: 'custom', w: w, h: h })
+            }
+            document.body.classList.add('win-sizing')
+            document.addEventListener('mousemove', move, true)
+            document.addEventListener('mouseup', up, true)
+        })
     }
 
     function bindButtons() {
+        bindWinSize()
         document.getElementById('btnSave').onclick = () => {
             try { const q = save(); status('Saved "' + q.name + '". Click Load… to write the result to the workbook.', 'ok') } catch (e) { status(e.message, 'error') }
         }

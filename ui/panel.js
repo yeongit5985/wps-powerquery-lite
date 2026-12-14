@@ -3,7 +3,7 @@
     'use strict'
     const R = PQ.runner, IO = PQ.io
     const app = () => window.Application
-    let lastWb = '', lastStamp = '', busy = false
+    let lastWb = '', lastStamp = '', lastNotes = '', busy = false
 
     function el(tag, cls, text) {
         const e = document.createElement(tag)
@@ -143,7 +143,20 @@
         mark()
     }
 
+    // What WPS refused when the PivotTable layout / style was applied (from Load / Refresh, or from the watcher).
+    function notesText() {
+        try { return app().PluginStorage.getItem('pq_pivot_notes') || '' } catch (e) { return '' }
+    }
+    function pivotNotes(wbName, q) {
+        const lo = q.lastOutput
+        let all = {}
+        try { all = JSON.parse(notesText() || '{}') || {} } catch (e) { all = {} }
+        const live = all[wbName + '|' + lo.sheet + '|' + lo.pivot]
+        return live || lo.notes || []
+    }
+
     function render() {
+        lastNotes = notesText()
         const list = document.getElementById('list')
         const wbEl = document.getElementById('wbName')
         list.innerHTML = ''
@@ -170,6 +183,8 @@
             const rows = q.rowCount !== undefined ? ' · ' + q.rowCount + ' rows' : ''
             card.appendChild(el('div', 'meta', where + rows + ' · ' + (q.steps || []).length + ' step(s) · ' + timeText(q.lastRefresh)))
             if (q.lastError) card.appendChild(el('div', 'msg error small', q.lastError))
+            const pn = mode === 'pivot' && q.lastOutput ? pivotNotes(wbName, q) : []
+            if (pn.length) card.appendChild(el('div', 'msg warn small', 'WPS did not accept: ' + pn.join(', ') + '. The rest of the layout was set.'))
             const acts = el('div', 'row acts')
             const b = (text, fn, cls) => { const x = el('button', cls || '', text); x.onclick = fn; acts.appendChild(x); return x }
             b('Refresh', () => run('Refreshing ' + q.name, () => {
@@ -217,10 +232,11 @@
     // Update when another page saves a query, or the user switches workbook.
     setInterval(() => {
         if (busy) return
+        try { pqTickIfAlone() } catch (e) { /* ignore */ }
         let stamp = '', wb = ''
         try { stamp = app().PluginStorage.getItem('pq_changed') || '' } catch (e) { /* ignore */ }
         try { wb = pqActiveWorkbookName() } catch (e) { /* ignore */ }
-        if (stamp !== lastStamp || wb !== lastWb) { lastStamp = stamp; render() }
+        if (stamp !== lastStamp || wb !== lastWb || notesText() !== lastNotes) { lastStamp = stamp; render() }
     }, 1500)
 
     PQ.shell.moreMenu(document.getElementById('btnMore'), document.getElementById('moreMenu'))

@@ -833,10 +833,9 @@
                 try { name = String(pt.Name) } catch (e) { /* ignore */ }
             }
             const formats = pivotFormats(table, live)
-            applyPivotFormats(pt, formats)
-            if (opts.layout) applyPivotLayout(pt, opts.layout)
-            if (opts.style) applyPivotStyle(pt, opts.style)
-            return { sheet: String(ws.Name), address: cellAddr, kind: 'pivot', pivot: name, dataSheet: dataName, dataAddress: d.address, formats: formats }
+            const dressed = dressPivot(pt, opts.layout, formats, opts.style)
+            return { sheet: String(ws.Name), address: cellAddr, kind: 'pivot', pivot: name, dataSheet: dataName, dataAddress: d.address, formats: formats,
+                sig: dressed.sig, notes: dressed.notes }
         })
     }
 
@@ -846,25 +845,53 @@
     const ROW_AXIS = { compact: 0, tabular: 1, outline: 2 }
     let layoutBusy = false
 
-    function setIf(obj, prop, val) {
+    // What WPS refused while the layout / style was applied (short texts, shown after Load and in the panel).
+    let pivotNotes = []
+    function note(what) { if (pivotNotes.indexOf(what) < 0 && pivotNotes.length < 12) pivotNotes.push(what) }
+
+    // Set a property only when it is different. what (optional) = a name for the note when WPS refuses it.
+    function setIf(obj, prop, val, what) {
         let cur
         try { cur = obj[prop] } catch (e) { cur = undefined }
         if (cur === val) return false
-        try { obj[prop] = val; return true } catch (e) { return false }
+        try { obj[prop] = val; return true } catch (e) { if (what) note(what); return false }
     }
 
-    function setSubtotals(pf, on) {
+    function setSubtotals(pf, on, what) {
         const arr = []
         for (let i = 0; i < 12; i++) arr.push(i === 0 ? !!on : false)
         try { pf.Subtotals = arr; return } catch (e) { /* try the next way */ }
-        try { pf.Subtotals(1, !!on); return } catch (e) { /* ignore */ }
-        try { pf.SetSubtotals(1, !!on) } catch (e) { /* ignore */ }
+        try { pf.Subtotals(1, !!on); return } catch (e) { /* try the next way */ }
+        try { pf.SetSubtotals(1, !!on) } catch (e) { if (what) note(what) }
     }
 
-    function setFieldForm(pf, form) {
-        if (form === 'compact') { setIf(pf, 'LayoutForm', 1); setIf(pf, 'LayoutCompactRow', true) }
-        else if (form === 'outline') { setIf(pf, 'LayoutForm', 1); setIf(pf, 'LayoutCompactRow', false) }
-        else if (form === 'tabular') { setIf(pf, 'LayoutCompactRow', false); setIf(pf, 'LayoutForm', 0) }
+    function setFieldForm(pf, form, what) {
+        if (form === 'compact') { setIf(pf, 'LayoutForm', 1, what); setIf(pf, 'LayoutCompactRow', true, what) }
+        else if (form === 'outline') { setIf(pf, 'LayoutForm', 1, what); setIf(pf, 'LayoutCompactRow', false, what) }
+        else if (form === 'tabular') { setIf(pf, 'LayoutCompactRow', false); setIf(pf, 'LayoutForm', 0, what) }
+    }
+
+    // A short text that changes when the PivotTable changes shape (fields dragged, items folded, new size).
+    // The add-in compares it to know when the layout and the style must be put on again.
+    function pivotSig(pt) {
+        const parts = []
+        try { parts.push(getAddress(pt.TableRange1)) } catch (e) { parts.push('?') }
+        ;['RowFields', 'ColumnFields', 'DataFields', 'PageFields'].forEach(k => {
+            const names = []
+            try { eachItem(coll(pt, k), pf => { let nm = ''; try { nm = String(pf.Name) } catch (e) { nm = '' } names.push(nm) }) } catch (e) { /* this kind is not there */ }
+            parts.push(names.join(','))
+        })
+        return parts.join('|')
+    }
+
+    // Put the number formats, the layout and the style on a PivotTable. Gives { sig, notes }.
+    function dressPivot(pt, layout, formats, style) {
+        pivotNotes = []
+        if (!pt) return { sig: '', notes: [] }
+        try { if (formats) applyPivotFormats(pt, formats) } catch (e) { note('number formats') }
+        try { if (layout) applyPivotLayout(pt, layout) } catch (e) { note('layout') }
+        try { if (style) applyPivotStyle(pt, style) } catch (e) { note('style') }
+        return { sig: pivotSig(pt), notes: pivotNotes.slice() }
     }
 
     const isSet = v => v && v !== 'keep'
@@ -875,11 +902,11 @@
         let n = 0
         try {
             try { pt.ManualUpdate = true } catch (e) { /* ignore */ }
-            if (isSet(layout.form) && ROW_AXIS[layout.form] !== undefined) { try { pt.RowAxisLayout(ROW_AXIS[layout.form]); n++ } catch (e) { /* ignore */ } }
-            if (isSet(layout.repeat)) { try { pt.RepeatAllLabels(layout.repeat === 'yes' ? 2 : 1); n++ } catch (e) { /* ignore */ } }
+            if (isSet(layout.form) && ROW_AXIS[layout.form] !== undefined) { try { pt.RowAxisLayout(ROW_AXIS[layout.form]); n++ } catch (e) { note('Report layout') } }
+            if (isSet(layout.repeat)) { try { pt.RepeatAllLabels(layout.repeat === 'yes' ? 2 : 1); n++ } catch (e) { note('Item labels') } }
             if (isSet(layout.grand)) {
-                if (setIf(pt, 'RowGrand', layout.grand === 'both' || layout.grand === 'rows')) n++
-                if (setIf(pt, 'ColumnGrand', layout.grand === 'both' || layout.grand === 'cols')) n++
+                if (setIf(pt, 'RowGrand', layout.grand === 'both' || layout.grand === 'rows', 'Grand totals')) n++
+                if (setIf(pt, 'ColumnGrand', layout.grand === 'both' || layout.grand === 'cols', 'Grand totals')) n++
             }
             const fields = layout.fields || {}
             const byName = {}
@@ -893,10 +920,10 @@
                 const form = isSet(f.form) ? f.form : layout.form
                 const repeat = isSet(f.repeat) ? f.repeat : layout.repeat
                 const sub = isSet(f.subtotal) ? f.subtotal : layout.subtotals
-                if (isSet(form)) { setFieldForm(pf, form); n++ }
-                if (isSet(repeat)) { if (setIf(pf, 'RepeatLabels', repeat === 'yes')) n++ }
-                if (isSet(sub)) { setSubtotals(pf, sub === 'on'); n++ }
-                if (isSet(layout.blank)) setIf(pf, 'LayoutBlankLine', layout.blank === 'yes')
+                if (isSet(form)) { setFieldForm(pf, form, 'Layout of "' + nm + '"'); n++ }
+                if (isSet(repeat)) { if (setIf(pf, 'RepeatLabels', repeat === 'yes', 'Item labels of "' + nm + '"')) n++ }
+                if (isSet(sub)) { setSubtotals(pf, sub === 'on', 'Subtotal of "' + nm + '"'); n++ }
+                if (isSet(layout.blank)) setIf(pf, 'LayoutBlankLine', layout.blank === 'yes', 'Blank rows')
             })
         } finally {
             try { pt.ManualUpdate = false } catch (e) { /* ignore */ }
@@ -1306,7 +1333,7 @@
 
     PQ.io = {
         STORE_SHEET, SCRATCH_SHEET, app, workbook, findSheet, listSheets, listTables, listNames,
-        selectionInfo, readSource, readValues, evalFormula, writeOutput, writePivot, applyPivotFormats, applyPivotLayout, applyPivotStyle, hasPivotStyle: hasStyle, clearOutput, activateSheet, safeObjName, findPivot, findListObject,
+        selectionInfo, readSource, readValues, evalFormula, writeOutput, writePivot, applyPivotFormats, applyPivotLayout, applyPivotStyle, dressPivot, pivotSig, hasPivotStyle: hasStyle, clearOutput, activateSheet, safeObjName, findPivot, findListObject,
         loadQueries, saveQueries, cleanSheetName, parseCell, safeValue, isInternalSheet,
         pickFile, readTextFile, listFileItems, setFileCache, withBook, baseName, isCsvPath,
         checkOutput, locateOutput, sourceSheetName, formulaNeeds

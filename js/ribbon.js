@@ -12,9 +12,11 @@ function OnAddinLoad(ribbonUI) {
     return true
 }
 
-// When fields are dragged in a PivotTable made by a query, give the value fields
-// (Sum of Qty ...) the number format of the query columns. Not every WPS version has this event.
+// PivotTables made by queries keep their layout, number formats and style:
+// - the event below (not every WPS version has it) reacts right away,
+// - pqTick (util.js) looks every 1.5 s, so it also works without the event.
 function pqWatchPivots() {
+    try { window.setInterval(pqTick, 500) } catch (e) { /* no timer on this page: the Queries panel does it */ }
     try {
         const ev = window.Application.ApiEvent
         if (!ev || typeof ev.AddApiEventListener !== "function") return
@@ -26,17 +28,14 @@ function pqWatchPivots() {
 
 function pqFormatPivot(pt) {
     if (!pt) return
-    const R = PQ.runner, IO = PQ.io
     let wbName = ""
     try { wbName = pqActiveWorkbookName() } catch (e) { return }
     if (!wbName) return
     const name = String(pt.Name)
-    R.listQueries(wbName).forEach(q => {
+    PQ.runner.listQueries(wbName).forEach(q => {
         const lo = q.lastOutput
         if (!lo || lo.kind !== "pivot" || lo.pivot !== name) return
-        if (q.pivotLayout) IO.applyPivotLayout(pt, q.pivotLayout)
-        if (lo.formats) IO.applyPivotFormats(pt, lo.formats)
-        if (q.pivotStyle) IO.applyPivotStyle(pt, q.pivotStyle)
+        pqDressPivot(wbName, q, pt)
     })
 }
 
