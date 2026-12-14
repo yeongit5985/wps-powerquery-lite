@@ -43,6 +43,9 @@ You build a **query**: a list of steps that turns tables on your sheets into a n
 | **Sort** | By one or many columns in one step. Numbers before text, blanks last |
 | Rename, Remove duplicates | Small clean-up steps |
 
+### BQ page: a Report like a printed Bill of Quantities
+In **Load…** choose **Report**, then **BQ page**. You get the page of a printed bill in one click: Item, Description, Unit, one quantity column for each area, Total, Rate and Amount; the section titles and headings above their items; **To Collection** at the end of each section and a **SUMMARY** at the end. The add-in finds your columns by their names; change any of them in the list on the left. Totals and amounts are real formulas. **My own report** switches to the free Rows / Columns / Values report below.
+
 ### Report: our own pivot
 
 In **Load…** choose **Report**. It is a grouped summary made by Power Query Lite itself and written as normal formatted cells, so it is not held back by the WPS PivotTable:
@@ -233,6 +236,7 @@ Notes:
 manifest.xml, ribbon.xml, index.html, main.js   WPS add-in entry files
 js/engine.js     the steps (append, merge, pivot, ...). Pure logic, no WPS calls
 js/report.js     the Report (our own pivot). Pure logic
+js/bqpage.js     the BQ page (Report like a printed bill). Pure logic
 js/health.js     the health check rules. Pure logic
 js/wpsio.js      reading / writing the workbook, hidden storage, formulas
 js/runner.js     runs, saves and refreshes queries

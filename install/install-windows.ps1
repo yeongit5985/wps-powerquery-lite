@@ -2,7 +2,7 @@
 # It copies the add-in to %APPDATA%\kingsoft\wps\jsaddons and registers it in publish.xml.
 $ErrorActionPreference = 'Stop'
 $name = 'PowerQueryLite'
-$ver  = '2.1.1'
+$ver  = '2.2.0'
 $src  = Split-Path -Parent $PSScriptRoot
 $root = Join-Path $env:APPDATA 'kingsoft\wps\jsaddons'
 $dest = Join-Path $root ("{0}_{1}" -f $name, $ver)
