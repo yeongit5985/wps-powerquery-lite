@@ -167,6 +167,18 @@
 /* ---------- Load window ---------- */
 .overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: var(--veil); display: flex; align-items: center; justify-content: center; z-index: 20; }
 .overlay.hidden { display: none; }
+/* window size: choices in the ⋯ menu, drag corner at the bottom right */
+.menu-label { padding: 4px 10px 2px; font-size: 11px; color: var(--muted); }
+.menu-sizes button.on { font-weight: 600; color: var(--accent); }
+.menu-sizes button.on::before { content: "✓ "; }
+.win-grip { position: fixed; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; z-index: 60;
+    background: linear-gradient(135deg, transparent 0, transparent 50%, var(--muted) 50%, var(--muted) 56%, transparent 56%, transparent 68%, var(--muted) 68%, var(--muted) 74%, transparent 74%, transparent 86%, var(--muted) 86%, var(--muted) 92%, transparent 92%);
+    opacity: .55; }
+.win-grip:hover { opacity: 1; }
+.win-ghost { position: fixed; left: 0; top: 0; z-index: 59; border: 2px dashed var(--accent); border-radius: 4px; pointer-events: none; box-sizing: border-box; }
+.win-ghost.hidden { display: none; }
+.win-ghost span { position: absolute; right: 24px; bottom: 8px; background: var(--accent); color: var(--on-accent, #fff); border-radius: 6px; padding: 2px 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+body.win-sizing, body.win-sizing * { cursor: nwse-resize !important; user-select: none; }
 .dlg { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-big); padding: 20px; width: 520px; max-width: calc(100vw - 32px); }
 .dlg h2 { font-size: 15px; margin: 0 0 2px; }
 .dlg .muted { margin: 0 0 12px; }

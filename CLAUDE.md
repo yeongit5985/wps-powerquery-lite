@@ -1,7 +1,7 @@
 # Power Query Lite for WPS – notes for Claude
 
 A WPS Spreadsheets **JS add-in** (wpsjs, plain JS, no framework, no bundling) that works like Excel Power Query.
-User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.1.0**.
+User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.1.1**.
 
 ## How the user likes to work
 - Use **simple English**.
@@ -33,6 +33,11 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.1.0**.
   `fixAllSafe(table)`. Plain rules, no AI. UI in `ui/insight.js` (Health chip + card, "Steps in words", "Share query" = text starting `PQLITE-QUERY v1`).
 - `js/wpsio.js` – WPS object model: read sources (skips empty rows above the header), write output, evaluate formulas
   on `_PQLite_Temp`, store queries as JSON in very hidden sheet `_PQLite_Queries`.
+  v2.1.1: a PivotTable is EMPTY at Load (the user drags fields later), so layout / style must be put on again when it changes:
+  `dressPivot(pt, layout, formats, style)` gives `{sig, notes}` (`pivotSig` = shape text, `notes` = what WPS refused), `lastOutput.sig`;
+  watcher `pqTick` / `pqCheckPivots` in `js/util.js` (timer in the ribbon page every 1.5 s, the panel takes over if that page is silent: `pq_tick`).
+  Editor window size: `pqWinSize()` (localStorage `pq_win`, never bigger than the screen); WPS dialogs have a fixed size, so the editor
+  keeps a draft and asks for a new window (PluginStorage `pq_reopen`, picked up by `pqCheckReopen`).
 - `js/runner.js` – resolve sources, preview, save / refresh / delete queries.
 - `js/ribbon.js`, `ribbon.xml`, `index.html`, `main.js` – add-in entry + ribbon tab "Power Query Lite".
 - `ui/editor.*` – query editor dialog (`Application.ShowDialog`). `ui/panel.*` – Queries task pane.
@@ -42,8 +47,8 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.1.0**.
 - `install/` – Windows (PowerShell) / Linux installers, `check-windows.ps1` diagnostic.
   Add-ons use `window.PQEditor` (API at the end of editor.js: `state, addSteps, showRows, selectStep, changed, undo, onPreview, h…`).
   Preview cache: `R.makeCache()` / `R.preview(wb, q, queries, cache)` re-runs only from the first changed step (`S.cache`; Reload drops it).
-- `test/` – `mock-wps.js` (fake WPS object model); Node: `engine`, `runner`, `fixes`, `steps21`, `report`, `health` `.test.js` (`npm test`);
-  Playwright: `ui.check.js`, `ui.fixes.js`, `ui.steps21.js`, `ui.report.js`, `ui.health.js` (`npm run test:ui`), helpers `ui-lib.js`, `make-bq.js` (messy BQ maker).
+- `test/` – `mock-wps.js` (fake WPS object model); Node: `engine`, `runner`, `fixes`, `steps21`, `report`, `health`, `watch` `.test.js` (`npm test`);
+  Playwright: `ui.check.js`, `ui.fixes.js`, `ui.steps21.js`, `ui.report.js`, `ui.health.js`, `ui.window.js` (`npm run test:ui`), helpers `ui-lib.js`, `make-bq.js` (messy BQ maker).
 
 ## Rules when changing code
 - Run `npm test` (Node, no install needed) and `npm run test:ui` (needs Playwright) before saying it works.
@@ -69,4 +74,5 @@ User guide: `README.md`. History: `CHANGELOG.md`. Current version: **2.1.0**.
   editor dialog is open, `wps.FileSystem.ReadFile` (else CSV is opened by WPS itself), the new layout / fonts / dark theme.
 - v2.1.0 not yet tested in real WPS: Report on the sheet (IndentLevel, borders, column widths, =SUBTOTAL formulas), drag and drop of
   fields in the Report builder, clipboard copy in "Steps in words" / "Share query" (falls back to select + Ctrl+C).
+- v2.1.1 not yet tested in real WPS: the timer in the hidden ribbon page, per-field PivotTable layout (`LayoutForm`, `LayoutCompactRow`, `RepeatLabels`, `Subtotals`), re-opening the editor in a new size.
 - Possible next features: database / web sources, charts from a Report, report filters (slicers), scheduled refresh.

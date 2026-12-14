@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.1.1
+Two fixes from real use in WPS.
+
+**PivotTable layout and style now really show**
+- Before, the layout and the style were put on only at Load and Refresh. At Load the PivotTable is still empty (you drag the fields in afterwards), so nothing was left to see and the PivotTable kept the plain WPS look.
+- Now the add-in looks at its PivotTables on the sheet in front every 1.5 seconds. When one changed (a field dragged in or out, a group folded, new data), the layout, the number formats and the style are put on again by themselves. No Refresh needed.
+- A PivotTable loaded with an older version gets its layout the first time you open its sheet.
+- If WPS refuses a setting, the query card in the Queries panel says which one ("WPS did not accept: …"). The other settings are still applied.
+
+**Window size**
+- The editor window is never bigger than the screen (on a 1366 × 768 laptop the Load button was cut off).
+- **⋯ → Window size**: Small, Medium, Large, Fit screen. Or **drag the corner** at the bottom right (double-click it: fit the screen). The size is remembered.
+- WPS gives its windows a fixed size, so the editor closes and opens again in the new size. Your unsaved work is kept (the same way as Minimise).
+
 ## 2.1.0
 Things Excel Power Query does not have, plus speed and fixes from a hard test with messy made-up BQ tables (up to 50,000 rows).
 
