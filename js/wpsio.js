@@ -1264,9 +1264,14 @@
             try { whole.UnMerge() } catch (e) { /* ignore */ }
             try { whole.Clear() } catch (e) { /* ignore */ }
 
+            // folds (+/-) from an earlier Load go first (only when the report made them, so the user's own folds stay)
+            if (lastOutput && lastOutput.folds && old) { try { ws.Range(rangeAddr(old.c1, old.r1, old.c2, old.r2)).EntireRow.ClearOutline() } catch (e) { /* ignore */ } }
+            let folds = false
+            // indent of a label cell (row r, label column c); the BQ page only has indents in the first column
+            const indentAt = (r, c) => (rep.labelIndents ? (rep.labelIndents[r] ? rep.labelIndents[r][c] || 0 : 0) : (c === 0 ? rep.indents[r] || 0 : 0))
             // indent: the cell property when this WPS has it, else spaces in front of the label
             let useIndent = false
-            if (rep.indents.some(k => k > 0)) {
+            if (rep.indents.some(k => k > 0) || (rep.labelIndents && rep.labelIndents.some(a => !!a))) {
                 const probe = E.colLetter(c1) + r1
                 try { ws.Range(probe).IndentLevel = 1; useIndent = ws.Range(probe).IndentLevel === 1; ws.Range(probe).IndentLevel = 0 } catch (e) { useIndent = false }
             }
@@ -1283,7 +1288,12 @@
                 for (let r = at; r < Math.min(rep.rows, at + WRITE_ROWS); r++) {
                     const src = rep.cells[r], o = new Array(rep.cols)
                     for (let c = 0; c < rep.cols; c++) o[c] = safe(src[c])
-                    if (!useIndent && rep.indents[r] > 0 && typeof src[0] === 'string') o[0] = safe(new Array(rep.indents[r] * 3 + 1).join(' ') + src[0])
+                    if (!useIndent) {
+                        for (let c = 0; c < L; c++) {
+                            const k = indentAt(r, c)
+                            if (k > 0 && typeof src[c] === 'string') o[c] = safe(new Array(k * 3 + 1).join(' ') + src[c])
+                        }
+                    }
                     part.push(o)
                 }
                 R(at, 0, at + part.length - 1, rep.cols - 1).Value2 = part
@@ -1306,14 +1316,21 @@
             if (rep.cols > L) { try { R(0, L, HR - 1, rep.cols - 1).HorizontalAlignment = -4152 } catch (e) { /* ignore */ } } // value headers: right
             rep.headSpans.forEach(sp => { try { R(sp.r, sp.c, sp.r, sp.c + sp.span - 1).HorizontalAlignment = 7 } catch (e) { /* ignore */ } }) // centre across
             if (useIndent) {
-                let from = -1, lvl = 0
-                for (let r = 0; r <= rep.rows; r++) {
-                    const k = r < rep.rows ? rep.indents[r] : -1
-                    if (k !== lvl) {
-                        if (lvl > 0) try { R(from, 0, r - 1, 0).IndentLevel = lvl } catch (e) { /* ignore */ }
-                        from = r; lvl = k
+                for (let c = 0; c < L; c++) {
+                    let from = -1, lvl = 0
+                    for (let r = 0; r <= rep.rows; r++) {
+                        const k = r < rep.rows ? indentAt(r, c) : -1
+                        if (k !== lvl) {
+                            if (lvl > 0) try { R(from, c, r - 1, c).IndentLevel = lvl } catch (e) { /* ignore */ }
+                            from = r; lvl = k
+                        }
                     }
                 }
+            }
+            // +/- buttons to fold the groups (the sheet's row outline)
+            if (rep.groupRows && rep.groups && rep.groups.length) {
+                try { ws.Outline.SummaryRow = rep.groups.some(g => g.above) ? 0 : 1 } catch (e) { /* ignore */ }
+                rep.groups.forEach(g => { try { R(g.r1, 0, g.r2, 0).EntireRow.Group(); folds = true } catch (e) { /* ignore */ } })
             }
             if (style.wrap === 'yes') { try { whole.WrapText = true; whole.VerticalAlignment = -4160 } catch (e) { /* ignore */ } }
 
@@ -1332,7 +1349,9 @@
                 }
                 try { whole.EntireRow.AutoFit() } catch (e) { /* ignore */ }
             }
-            return { sheet: String(ws.Name), address: address, kind: 'report' }
+            const done = { sheet: String(ws.Name), address: address, kind: 'report' }
+            if (folds) done.folds = true
+            return done
         })
     }
 

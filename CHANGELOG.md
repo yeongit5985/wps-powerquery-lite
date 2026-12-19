@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.3.0
+**Report: our own pivot with a layout for each field** (Load… → Report → My own report)
+- Every field in Rows has three buttons: **Compact**, **Outline**, **Tabular**. Mix them in any order, for example Area tabular → Section outline → Description, or Section compact → Item tabular. The WPS PivotTable is not used.
+  - Compact: a heading row, the next field in the same column (indented). Outline: a heading row, the next field in the next column. Tabular: no heading row, the name on the first row of its items.
+- The **Layout** list sets all fields at once (Compact / Outline / Tabular) or shows *Mixed* when the fields differ.
+- New for each field: **Repeat** (its name on every row) and **Blank line** (an empty row after each group). A tabular field has its subtotal below (it has no heading row).
+- New option **+/- to fold groups**: the report gets the sheet's row outline, so you can fold and unfold the groups with + / - on the left.
+- Indents now work in every label column (not only the first), on the sheet and in the preview.
+- Reports saved with 2.1 / 2.2 look the same as before (Outline = all compact, Heading / Column = compact / tabular).
+
 ## 2.2.0
 **BQ page: the Report laid out like a printed Bill of Quantities** (Load… → Report → **BQ page**)
 - One click gives the page of a printed bill: `Item | Description | Unit | one quantity column for each area | Total | Rate | Amount`, with "Quantity" and "Contract" above the columns.

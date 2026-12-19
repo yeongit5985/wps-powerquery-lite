@@ -119,6 +119,8 @@
         this.pivots = []
         this.widths = {}
         this.borders = []
+        this.outline = {}                  // row number -> fold level (Rows.Group)
+        this.Outline = { SummaryRow: 1 }
         this.PivotTables = function () {
             return { get Count() { return self.pivots.length }, Item(i) { return typeof i === 'number' ? self.pivots[i - 1] : self.pivots.find(p => p.Name === i) } }
         }
@@ -258,6 +260,15 @@
         Row: { get() { return this.r1 } },
         Column: { get() { return this.c1 } },
         Rows: { get() { return { Count: this.r2 - this.r1 + 1 } } },
+        // whole rows: fit the height, fold (+/-) with Group, take all folds away with ClearOutline
+        EntireRow: { get() {
+            const rng = this, o = rng.ws.outline
+            return {
+                AutoFit() {},
+                Group() { for (let r = rng.r1; r <= rng.r2; r++) { o[r] = (o[r] || 0) + 1; if (o[r] > 8) throw new Error('more than 8 fold levels') } },
+                ClearOutline() { for (let r = rng.r1; r <= rng.r2; r++) delete o[r] }
+            }
+        } },
         Columns: { get() { return { Count: this.c2 - this.c1 + 1, AutoFit() {} } } },
         // formatting is kept per cell in cell.st so the tests can check it
         Font: { get() { return styleProxy(this, ['Bold', 'Italic', 'Underline', 'Color', 'ColorIndex', 'Name', 'Size'], 'font') } },
