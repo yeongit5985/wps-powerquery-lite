@@ -140,5 +140,84 @@ t('a report cannot be chosen before it is set up', () => {
     assert.strictEqual(R.loadMode(R.getQuery(WB, 'Plain')), 'none')
 })
 
+// ---------- v2.3.0: a layout for each row field (compact / outline / tabular, any order) ----------
+
+t('older reports keep their layout: outline = compact, mixed heading / column = compact / tabular without indent', () => {
+    let sp = RP.normalizeSpec({ rows: ['Section', 'Desc'], layout: 'mixed', fieldLayout: { Section: 'heading' } })
+    assert.strictEqual(sp.form, 'mixed')
+    assert.deepStrictEqual(RP.fieldForms(sp), ['compact', 'tabular'])
+    assert.strictEqual(sp.indent, false)
+    assert.strictEqual(sp.layout, 'pivot')
+    sp = RP.normalizeSpec({ rows: ['Section', 'Desc'], layout: 'outline' })
+    assert.deepStrictEqual(RP.fieldForms(sp), ['compact', 'compact'])
+    assert.strictEqual(sp.indent, undefined)
+    assert.deepStrictEqual(RP.fieldForms(RP.normalizeSpec({ rows: ['Section', 'Desc'], layout: 'tabular' })), ['tabular', 'tabular'])
+    assert.strictEqual(RP.normalizeSpec({ layout: 'bq' }).layout, 'bq')
+    // the default BQ report still looks like before
+    const rep = RP.buildReport(bq, RP.bqReport(bq))
+    assert.deepStrictEqual(rep.cells[0].slice(0, 2), ['Desc', 'Unit'])
+    assert.ok(rep.indents.every(k => k === 0))
+})
+
+t('mixed: tabular Section, outline Area, then the items in their own column', () => {
+    const rep = RP.buildReport(bq, { rows: ['Section', 'Area', 'Desc'], values: [{ column: 'Amount', op: 'sum' }], form: 'mixed', fieldForm: { Section: 'tabular', Area: 'outline' } })
+    assert.strictEqual(rep.labelCols, 3)
+    assert.deepStrictEqual(rep.cells[0], ['Section', 'Area', 'Desc', 'Amount'])
+    assert.deepStrictEqual(rep.cells[1], ['Walls', 'Podium', null, null])     // Section sits on the first row of its group
+    assert.deepStrictEqual(rep.cells[2], [null, null, 'Brick', 5000])
+    assert.deepStrictEqual(rep.cells[4], [null, 'Tower', null, null])
+    assert.deepStrictEqual(rep.cells[6], ['Floors', 'Tower', null, null])
+    assert.strictEqual(kinds(rep), 'head,group2,item,item,group2,item,group2,item,group2,item,group2,item,grand')
+    assert.deepStrictEqual(rep.forms, ['tabular', 'outline', 'tabular'])
+})
+
+t('mixed: tabular Area, then compact Section with the items indented in the same column', () => {
+    const rep = RP.buildReport(bq, { rows: ['Area', 'Section', 'Desc'], values: [{ column: 'Amount', op: 'sum' }], form: 'mixed', fieldForm: { Area: 'tabular', Section: 'compact' } })
+    assert.strictEqual(rep.labelCols, 2)
+    assert.deepStrictEqual(rep.cells[1], ['Podium', 'Walls', null])
+    assert.deepStrictEqual(rep.cells[2], [null, 'Brick', 5000])
+    assert.deepStrictEqual(rep.labelIndents[2], [0, 1])
+    assert.strictEqual(rep.labelIndents[1], null)
+    assert.deepStrictEqual(rep.cells[6], ['Tower', 'Walls', null])
+})
+
+t('outline with repeat labels, subtotal below, a blank line after each group and +/- groups', () => {
+    const rep = RP.buildReport(bq, { rows: ['Section', 'Desc'], values: [{ column: 'Amount', op: 'sum' }], form: 'outline', repeat: { Section: true }, blankAfter: { Section: true }, subtotals: { Section: 'bottom' }, groupRows: true })
+    assert.strictEqual(kinds(rep), 'head,group1,item,item,sub1,blank,group1,item,item,sub1,blank,group1,item,sub1,blank,grand')
+    assert.deepStrictEqual(rep.cells[2], ['Walls', 'Brick', 6000])
+    assert.deepStrictEqual(rep.cells[4], ['Total Walls', null, 8400])
+    assert.deepStrictEqual(rep.cells[5], [null, null, null])
+    assert.deepStrictEqual(rep.groups[0], { r1: 2, r2: 3, level: 0, above: true })
+    // tabular: subtotal "on the heading" has no heading row, so it goes below
+    const tab = RP.buildReport(bq, { rows: ['Section', 'Desc'], values: [{ column: 'Amount', op: 'sum' }], form: 'tabular', subtotals: { Section: 'top' } })
+    assert.strictEqual(kinds(tab).split(',').slice(0, 4).join(), 'head,item,item,sub1')
+    assert.deepStrictEqual(tab.cells[1], ['Walls', 'Brick', 6000])
+    // tidy keeps the new settings of fields that are used, drops the others
+    const t2 = RP.tidySpec({ rows: ['Section'], form: 'mixed', fieldForm: { Section: 'outline', Gone: 'tabular' }, repeat: { Gone: true }, blankAfter: { Section: true } })
+    assert.deepStrictEqual(t2.fieldForm, { Section: 'outline' })
+    assert.deepStrictEqual(t2.repeat, {})
+    assert.deepStrictEqual(t2.blankAfter, { Section: true })
+})
+
+t('on the sheet: indent in any label column, +/- folds, and a Load without folds takes them away', () => {
+    const q = { name: 'Fold', source: { type: 'range', sheet: 'BQ', address: '' }, steps: [], loadAs: 'report', loadToSheet: true, output: { sheet: 'Folds', cell: 'B2' },
+        report: { rows: ['Area', 'Section', 'Desc'], values: [{ column: 'Amount', op: 'sum' }], form: 'mixed', fieldForm: { Area: 'tabular', Section: 'compact' }, subtotals: { Area: 'bottom' }, groupRows: true } }
+    R.saveQuery(WB, q)
+    R.refresh(WB, 'Fold')
+    const ws = wb.Worksheets.Item('Folds')
+    const saved = R.getQuery(WB, 'Fold')
+    assert.strictEqual(saved.lastOutput.folds, true)
+    assert.strictEqual(ws.Range('C4').IndentLevel, 1)                 // "Brick" under "Walls", in the 2nd label column
+    assert.strictEqual(ws.Range('C3').IndentLevel, 0)
+    assert.strictEqual(ws.Outline.SummaryRow, 0)                       // the +/- is on the heading row above
+    assert.ok(Object.keys(ws.outline).length > 0)
+    assert.ok(Object.keys(ws.outline).some(r => ws.outline[r] === 2))  // folds inside folds
+    saved.report.groupRows = false
+    R.saveQuery(WB, saved, 'Fold')
+    R.refresh(WB, 'Fold')
+    assert.strictEqual(Object.keys(ws.outline).length, 0)
+    assert.ok(!R.getQuery(WB, 'Fold').lastOutput.folds)
+})
+
 if (failed.length) { console.log(failed.length + ' FAILED'); process.exit(1) }
 console.log(n + ' report tests passed')
