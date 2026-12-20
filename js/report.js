@@ -12,9 +12,18 @@
  *       totals: true / false = also on subtotal and grand total rows
  *       perColumn: true / false = one column for each column group, or only one column on the left (when there are column fields)
  *       (default for both: yes for numbers and counts, no for first / last / join / same)
- *   layout: 'outline' | 'tabular' | 'mixed',
- *   fieldLayout: { '<row field>': 'heading' | 'column' },   used by layout 'mixed'
- *   repeatLabels: false,                                    column labels on every row
+ *   form: 'compact' | 'outline' | 'tabular' | 'mixed',     how the row fields are laid out (v2.3.0), like the Excel field layout:
+ *       compact = a heading row above its items, the next field in the SAME column (indented)
+ *       outline = a heading row above its items, the next field in the NEXT column
+ *       tabular = no heading row: the label is on the first row of its items, the next field in the NEXT column
+ *   fieldForm: { '<row field>': 'compact' | 'outline' | 'tabular' },  used by form 'mixed' (any order, any mix)
+ *   repeat: { '<row field>': true | false },               repeat this field's label on every row (else repeatLabels)
+ *   blankAfter: { '<row field>': true },                   an empty row after each group of this field
+ *   groupRows: false,                                      +/- buttons on the sheet to fold the groups (sheet row outline)
+ *   layout: 'pivot' | 'bq',                                 'bq' = the BQ page (js/bqpage.js).
+ *       Older reports have layout 'outline' | 'tabular' | 'mixed' + fieldLayout { field: 'heading' | 'column' }:
+ *       normalizeSpec turns them into form / fieldForm (outline = compact, heading = compact, column = tabular).
+ *   repeatLabels: false,                                    labels of outline / tabular fields on every row
  *   subtotals: { '<row field>': 'none' | 'top' | 'bottom' },
  *   grandTotal: { rows: 'bottom' | 'top' | 'none', cols: true },
  *   order: { '<field>': 'source' | 'az' | 'za' | 'asc:<value index>' | 'desc:<value index>' },
@@ -56,10 +65,22 @@
         value: 'Value', pctGrand: '% of grand total', pctParent: '% of parent group', pctCol: '% of column total',
         running: 'Running total', rank: 'Rank', diff: 'Difference from the previous column'
     }
+    // the layout of the whole report (form) and of one row field (fieldForm)
     const LAYOUTS = {
-        outline: 'Outline: headings above the items, one label column',
-        tabular: 'Tabular: one column for each row field',
-        mixed: 'Mixed: some fields as headings, the rest as columns'
+        compact: 'Compact: all fields in one column, indented',
+        outline: 'Outline: one column for each field, a heading row above its items',
+        tabular: 'Tabular: one column for each field, all on one row',
+        mixed: 'Mixed: choose for each field'
+    }
+    const FORMS = {
+        compact: 'Compact',
+        outline: 'Outline',
+        tabular: 'Tabular'
+    }
+    const FORM_HELP = {
+        compact: 'A heading row above its items. The next field goes in the same column, indented.',
+        outline: 'A heading row above its items. The next field goes in the next column.',
+        tabular: 'No heading row: the name is on the first row of its items. The next field goes in the next column.'
     }
     const NUMERIC_OPS = { sum: 1, avg: 1, min: 1, max: 1 }
     const COUNT_OPS = { rows: 1, count: 1, distinct: 1 }
@@ -131,9 +152,14 @@
                 totals: v.totals === true || v.totals === false ? v.totals : undefined,
                 perColumn: v.perColumn === true || v.perColumn === false ? v.perColumn : undefined
             })),
-            layout: LAYOUTS[spec.layout] || spec.layout === 'bq' ? spec.layout : 'outline',
+            layout: spec.layout === 'bq' ? 'bq' : 'pivot',
+            form: 'compact',
+            fieldForm: {},
             fieldLayout: spec.fieldLayout && typeof spec.fieldLayout === 'object' ? spec.fieldLayout : {},
             repeatLabels: !!spec.repeatLabels,
+            repeat: spec.repeat && typeof spec.repeat === 'object' ? spec.repeat : {},
+            blankAfter: spec.blankAfter && typeof spec.blankAfter === 'object' ? spec.blankAfter : {},
+            groupRows: !!spec.groupRows,
             subtotals: spec.subtotals && typeof spec.subtotals === 'object' ? spec.subtotals : {},
             grandTotal: { rows: gRows, cols: gCols },
             order: spec.order && typeof spec.order === 'object' ? spec.order : {},
@@ -145,25 +171,50 @@
             totalsAsFormulas: !!spec.totalsAsFormulas
         }
         if (spec.indent === true || spec.indent === false) out.indent = spec.indent
+        if (LAYOUTS[spec.form]) {
+            out.form = spec.form
+            const ff = spec.fieldForm && typeof spec.fieldForm === 'object' ? spec.fieldForm : {}
+            Object.keys(ff).forEach(f => { if (FORMS[ff[f]]) out.fieldForm[f] = ff[f] })
+        } else if (spec.layout === 'tabular') out.form = 'tabular'
+        else if (spec.layout === 'mixed') {
+            // a report from v2.1 / v2.2: the leading "heading" fields are compact, the rest are tabular columns
+            out.form = 'mixed'
+            let H = 0
+            while (H < out.rows.length && out.fieldLayout[out.rows[H]] === 'heading') H++
+            out.rows.forEach((f, k) => { out.fieldForm[f] = k < H ? 'compact' : 'tabular' })
+            if (H < out.rows.length && out.indent === undefined) out.indent = false   // it had no indent
+        }
         if (out.layout === 'bq') out.bq = bqLib().normalize(spec.bq)                // the BQ page (js/bqpage.js) has its own settings
         else if (spec.bq && typeof spec.bq === 'object') out.bq = spec.bq          // kept, so switching back and forth loses nothing
         return out
     }
 
-    // How many leading row fields are heading rows (the rest are columns).
-    function headingCount(sp, warnings) {
+    // The layout of each row field (outer to inner): 'compact' | 'outline' | 'tabular'. Takes a normalized spec.
+    function fieldForms(sp) {
         const R = sp.rows.length
-        if (sp.layout === 'outline') return R
-        if (sp.layout === 'tabular') return 0
+        return sp.rows.map((f, k) => {
+            if (sp.form !== 'mixed') return sp.form
+            const x = sp.fieldForm[f]
+            return FORMS[x] ? x : (k < R - 1 ? 'compact' : 'tabular')
+        })
+    }
+
+    // Where each row field goes: its label column and its indent in that column.
+    // A field after a compact field shares that field's column (one step more indent); after outline / tabular: the next column.
+    function fieldPlaces(forms) {
+        const col = [], depth = []
+        forms.forEach((fm, k) => {
+            if (!k) { col.push(0); depth.push(0) } else if (forms[k - 1] === 'compact') { col.push(col[k - 1]); depth.push(depth[k - 1] + 1) } else { col.push(col[k - 1] + 1); depth.push(0) }
+        })
+        return { col: col, depth: depth, labelCols: col.length ? col[col.length - 1] + 1 : 1 }
+    }
+
+    // How many row fields (not the innermost) get a heading row of their own.
+    function headingCount(sp) {
+        sp = sp && sp.form ? sp : normalizeSpec(sp)
+        const fm = fieldForms(sp)
         let H = 0
-        while (H < R && sp.fieldLayout[sp.rows[H]] === 'heading') H++
-        if (warnings) {
-            for (let k = H + 1; k < R; k++) {
-                if (sp.fieldLayout[sp.rows[k]] === 'heading') {
-                    warnings.push('"' + oneLine(sp.rows[k]) + '" is set to Heading, but it comes after the column field "' + oneLine(sp.rows[H]) + '", so it is shown as a column. Move it up to make it a heading.')
-                }
-            }
-        }
+        for (let k = 0; k < fm.length - 1; k++) if (fm[k] !== 'tabular') H++
         return H
     }
 
@@ -247,8 +298,17 @@
             const per = C > 0 && (v.perColumn === undefined ? !TEXT_OPS[v.op] : v.perColumn)
             return { op: v.op, show: v.show, ci: ci, label: valueLabel(v), fmt: ci >= 0 ? (fmts[ci] || null) : null, onTotals: onTotals, per: per }
         })
-        const H = headingCount(sp, warnings)
-        const L = H === R ? 1 : R - H
+        const forms = fieldForms(sp)
+        const place = fieldPlaces(forms)
+        const fcol = place.col, depth = place.depth
+        const L = place.labelCols
+        const owner = []                // the innermost row field in each label column
+        const inCol = []                // the row fields in each label column
+        for (let c = 0; c < L; c++) inCol.push([])
+        forms.forEach((fm, k) => { owner[fcol[k]] = k; inCol[fcol[k]].push(k) })
+        const allCompact = c => inCol[c].every(k => forms[k] === 'compact')
+        const H = headingCount(sp)
+        const repeatOf = k => (sp.repeat[sp.rows[k]] === true || sp.repeat[sp.rows[k]] === false ? sp.repeat[sp.rows[k]] : sp.repeatLabels)
 
         // ---- column groups ----
         const labelText = (v, fmt) => {
@@ -649,7 +709,7 @@
             return fracMemo[ci]
         }
         const numFormats = []
-        for (let c = 0; c < L; c++) numFormats.push(H === R ? null : (fmts[ri[H + c]] || null))
+        for (let c = 0; c < L; c++) numFormats.push(allCompact(c) ? null : (fmts[ri[owner[c]]] || null))
         colDefs.forEach(d => {
             const v = vals[d.v]
             let f
@@ -665,13 +725,16 @@
         const sumCol = v => vals[v].op === 'sum' && vals[v].show === 'value' && vals[v].onTotals
 
         // ---- header rows ----
-        const cells = [], rowKinds = [], rowLevels = [], indents = [], formulas = [], headSpans = []
+        const cells = [], rowKinds = [], rowLevels = [], labelIndents = [], formulas = [], headSpans = [], groups = []
         const blankRow = () => { const a = new Array(totalCols); for (let c = 0; c < totalCols; c++) a[c] = null; return a }
-        const push = (row, kind, level, indent) => { cells.push(row); rowKinds.push(kind); rowLevels.push(level); indents.push(indent); return cells.length - 1 }
-        for (let r = 0; r < headRows; r++) push(blankRow(), 'head', 0, 0)
+        const push = (row, kind, level) => { cells.push(row); rowKinds.push(kind); rowLevels.push(level); labelIndents.push(null); return cells.length - 1 }
+        for (let r = 0; r < headRows; r++) push(blankRow(), 'head', 0)
         const lastHead = cells[headRows - 1]
-        if (H === R) lastHead[0] = sp.rows.map(oneLine).join(' / ')
-        else for (let c = 0; c < L; c++) lastHead[c] = oneLine(sp.rows[H + c])
+        for (let c = 0; c < L; c++) {
+            // a column with an outline / tabular field is named after it; a column of compact fields after all of them
+            const ks = allCompact(c) ? inCol[c] : inCol[c].filter(k => forms[k] !== 'compact')
+            lastHead[c] = ks.map(k => oneLine(sp.rows[k])).join(' / ')
+        }
         onceVals.forEach((k, j) => { lastHead[L + j] = vals[k].label })
         if (C && VP) {
             for (let r = 0; r < headRows - 1; r++) if (r < C) cells[r][0] = oneLine(sp.cols[r])
@@ -694,8 +757,8 @@
         }
 
         // ---- body rows ----
-        const indentOn = sp.indent === undefined ? (H === R && R > 1) : sp.indent
-        const ind = k => (indentOn ? k : 0)
+        const indentOn = sp.indent === undefined ? true : sp.indent
+        const ind = k => (indentOn ? depth[k] : 0)
         const cur = new Array(L), pending = new Array(L)
         function putValues(row, r, nd, isItem) {
             for (let c = L; c < totalCols; c++) {
@@ -721,57 +784,74 @@
             // (a cell with no data stays empty, like in the report without formulas)
             for (let c = L; c < totalCols; c++) if (sumCol(colValue[c]) && cells[r][c] !== null) formulas.push({ r: r, c: c, fn: 'subtotal', r1: r1, r2: r2 })
         }
-        function labelCells(row, level, text, isTotal) {
-            // column-mode labels: this field's column gets the text, the columns on its left repeat (or not)
-            const at = level - H
-            for (let j = 0; j < at; j++) row[j] = sp.repeatLabels ? cur[j] : (pending[j] !== undefined ? pending[j] : null)
-            row[at] = text
-            if (!isTotal) for (let j = 0; j < at; j++) pending[j] = undefined
+        function setLabel(row, r, c, text, n) {
+            row[c] = text
+            if (n > 0 && text !== null && text !== undefined && text !== '') {
+                if (!labelIndents[r]) labelIndents[r] = new Array(L).fill(0)
+                labelIndents[r][c] = n
+            }
         }
+        // the label of row field k on row r: the columns on its left get the labels of the outer outline / tabular fields
+        // (on the first row after they start, or on every row when they repeat)
+        function putLabel(row, r, k, text, isTotal) {
+            const at = fcol[k]
+            for (let j = 0; j < at; j++) {
+                const o = owner[j]
+                const x = repeatOf(o) ? cur[j] : pending[j]
+                if (x !== undefined && x !== null) setLabel(row, r, j, x, ind(o))
+                if (!isTotal) pending[j] = undefined
+            }
+            setLabel(row, r, at, text, ind(k))
+        }
+        const itemText = (nd, k) => (forms[k] !== 'compact' && !nd.others && typeof nd.raw === 'number' ? nd.raw : nd.label)
         function emit(nodes, level) {
             const last = level === R - 1
-            const field = sp.rows[level]
+            const field = sp.rows[level], form = forms[level], c = fcol[level]
             const sub = last ? 'none' : (sp.subtotals[field] === 'top' || sp.subtotals[field] === 'bottom' ? sp.subtotals[field] : 'none')
-            const heading = level < H
+            const heading = form !== 'tabular'
+            const blank = !last && sp.blankAfter[field] === true
             nodes.forEach(nd => {
                 if (cells.length * totalCols > MAX_CELLS) throw tooBig(cells.length)
                 if (last) {
                     const row = blankRow()
-                    const r = push(row, 'item', level, ind(H === R ? level : H))
-                    if (H === R) row[0] = nd.label
-                    else labelCells(row, level, nd.others || typeof nd.raw !== 'number' ? nd.label : nd.raw, false)
+                    const r = push(row, 'item', level)
+                    putLabel(row, r, level, itemText(nd, level), false)
                     putValues(row, r, nd, true)
                     return
                 }
                 let headRow = -1
                 if (heading) {
                     const row = blankRow()
-                    row[0] = nd.label
-                    headRow = push(row, 'group' + (level + 1), level, ind(level))
+                    headRow = push(row, 'group' + (level + 1), level)
+                    putLabel(row, headRow, level, nd.label, false)
                     if (sub === 'top') putValues(row, headRow, nd, false)
+                    if (form === 'outline') { cur[c] = nd.label; pending[c] = undefined }
                 } else {
-                    const text = nd.others || typeof nd.raw !== 'number' ? nd.label : nd.raw
-                    cur[level - H] = text; pending[level - H] = text
+                    const text = itemText(nd, level)
+                    cur[c] = text; pending[c] = text
                 }
                 const start = cells.length
                 emit(nd.children, level + 1)
                 const end = cells.length - 1
                 if (heading && sub === 'top') totalFormulas(headRow, start, end)
+                let subRow = -1
                 if (sub === 'bottom' || (!heading && sub === 'top')) {
                     const row = blankRow()
-                    const r = push(row, 'sub' + (level + 1), level, ind(heading ? level : 0))
-                    if (heading) row[0] = 'Total ' + nd.label
-                    else labelCells(row, level, 'Total ' + nd.label, true)
-                    putValues(row, r, nd, false)
-                    totalFormulas(r, start, end)
+                    subRow = push(row, 'sub' + (level + 1), level)
+                    putLabel(row, subRow, level, 'Total ' + nd.label, true)
+                    putValues(row, subRow, nd, false)
+                    totalFormulas(subRow, start, end)
                 }
+                // rows that +/- can fold: the items under a heading row, or above a subtotal row
+                if (end >= start && (heading || subRow >= 0)) groups.push({ r1: start, r2: end, level: level, above: heading })
+                if (blank) push(blankRow(), 'blank', level)
             })
         }
         let grandRow = -1
         const putGrand = () => {
             const row = blankRow()
             row[0] = 'Grand total'
-            grandRow = push(row, 'grand', 0, 0)
+            grandRow = push(row, 'grand', 0)
             putValues(row, grandRow, grand, false)
         }
         if (sp.grandTotal.rows === 'top') putGrand()
@@ -785,8 +865,10 @@
         else if (bodyEnd < bodyStart) warnings.push('Every row is hidden (zero rows are hidden, or Top N is too small).')
 
         return {
-            cells: cells, numFormats: numFormats, rowKinds: rowKinds, rowLevels: rowLevels, indents: indents,
-            colKinds: colKinds, colValue: colValue, colSlot: colSlot,
+            cells: cells, numFormats: numFormats, rowKinds: rowKinds, rowLevels: rowLevels,
+            indents: labelIndents.map(a => (a ? a[0] : 0)), labelIndents: labelIndents,
+            colKinds: colKinds, colValue: colValue, colSlot: colSlot, forms: forms, colField: owner,
+            groups: groups, groupRows: sp.groupRows,
             headRows: headRows, labelCols: L, headings: H, rowFields: R, rows: cells.length, cols: totalCols,
             headSpans: headSpans, formulas: formulas, warnings: warnings, valueNames: vals.map(v => v.label),
             sourceRows: n, itemRows: rowKinds.filter(k => k === 'item').length
@@ -855,7 +937,7 @@
         runs(r => (itemNo[r] < 0 ? null : (band && itemNo[r] % 2 === 1 ? band : (st.items || null))), 0, lastC)
         // 2. the label cells of item rows: the style of their row field
         for (let c = 0; c < L; c++) {
-            const p = level(rep.headings === rep.rowFields ? rep.rowFields - 1 : rep.headings + c)
+            const p = level(rep.colField ? rep.colField[c] : (rep.headings === rep.rowFields ? rep.rowFields - 1 : rep.headings + c))
             if (partSet(p)) runs(r => (kinds[r] === 'item' ? p : null), c, c)
         }
         // 3. value cells
@@ -984,7 +1066,7 @@
         const sp = normalizeSpec(spec)
         const keep = {}
         sp.rows.concat(sp.cols).forEach(f => { keep[f] = 1 })
-        ;['fieldLayout', 'subtotals', 'order', 'topN'].forEach(k => {
+        ;['fieldLayout', 'fieldForm', 'repeat', 'blankAfter', 'subtotals', 'order', 'topN'].forEach(k => {
             const o = {}
             Object.keys(sp[k]).forEach(f => { if (keep[f] && sp[k][f] !== undefined && sp[k][f] !== null && sp[k][f] !== '') o[f] = sp[k][f] })
             sp[k] = o
@@ -993,8 +1075,8 @@
     }
 
     PQ.report = {
-        OPS, OP_HELP, SHOWS, LAYOUTS, HEADING_RE, MAX_CELLS, MAX_COLS, MAX_ROW_FIELDS, MAX_COL_FIELDS, DEFAULT_STYLE,
-        buildReport, normalizeSpec, tidySpec, valueLabel, headingCount, formulaText, formatValue, zeroFormat,
+        OPS, OP_HELP, SHOWS, LAYOUTS, FORMS, FORM_HELP, HEADING_RE, MAX_CELLS, MAX_COLS, MAX_ROW_FIELDS, MAX_COL_FIELDS, DEFAULT_STYLE,
+        buildReport, normalizeSpec, tidySpec, valueLabel, headingCount, fieldForms, fieldPlaces, formulaText, formatValue, zeroFormat,
         stylePlan, styleFor, hasStyle, defaultReport, bqReport, bqPageReport, isBill, looksLikeBQ, guessOp
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = PQ.report

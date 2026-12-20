@@ -53,7 +53,13 @@ In **Load…** choose **Report**. It is a grouped summary made by Power Query Li
 - Pick fields for **Rows**, **Columns** and **Values**: click a field, drag it into a box, or use "+ Add a field". **Start for me** / **BQ report** build one for you. The window shows the result at once.
 - Values can be text: **Same value** (Unit, Rate), **Join text**, First / Last, besides Sum, Count, Average, Min, Max, Count distinct.
 - **Show as** % of grand total, % of parent group, % of column total, running total, rank, difference from the previous column.
-- Subtotals per level, grand total top / bottom, **Top N** + "Others", any order, zero as `-`, totals as real formulas, Outline / Tabular / Mixed layout, your saved styles.
+- Subtotals per level, grand total top / bottom, **Top N** + "Others", any order, zero as `-`, totals as real formulas, your saved styles.
+- **A layout for each row field, in any mix** (like Excel's field settings, but freer): click **Compact**, **Outline** or **Tabular** on a field in Rows.
+  - *Compact*: a heading row above its items; the next field goes in the same column, indented.
+  - *Outline*: a heading row above its items; the next field goes in the next column.
+  - *Tabular*: no heading row; the name is on the first row of its items; the next field goes in the next column.
+  - For example Area tabular, Section outline, Description in its own column. The **Layout** list sets all fields at once (Compact / Outline / Tabular) or says *Mixed*.
+  - Each field can also **Repeat** its name on every row and get a **Blank line** after each group. **+/- to fold groups** puts the sheet's + / - buttons on the left so you can fold the groups.
 - It is rebuilt on every Refresh and never writes over your own cells.
 
 ### Health check

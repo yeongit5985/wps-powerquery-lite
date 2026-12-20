@@ -106,17 +106,40 @@
         return o
     }
 
+    // the layout of one row field: Compact / Outline / Tabular (choosing one makes the report "Mixed")
+    function formSeg(sp, f, i) {
+        const now = RP.fieldForms(sp)[i]
+        const wrap = h('span', { class: 'rp-form', role: 'group', 'aria-label': 'Layout of ' + one(f) })
+        Object.keys(RP.FORMS).forEach(k => {
+            wrap.appendChild(h('button', { class: 'seg small' + (now === k ? ' on' : ''), 'data-form': k, 'aria-pressed': now === k ? 'true' : 'false', text: RP.FORMS[k], title: RP.FORM_HELP[k],
+                onclick: () => change(s => {
+                    if (now === k) return
+                    const all = RP.fieldForms(s)
+                    s.fieldForm = {}
+                    s.rows.forEach((x, j) => { s.fieldForm[x] = all[j] })
+                    s.fieldForm[f] = k
+                    s.form = 'mixed'
+                }) }))
+        })
+        return wrap
+    }
+
     function rowItem(sp, f, i) {
         const last = i === sp.rows.length - 1
+        const form = RP.fieldForms(sp)[i]
+        const rpt = sp.repeat[f] === true || sp.repeat[f] === false ? sp.repeat[f] : sp.repeatLabels
         const tn = sp.topN[f]
         const top = h('input', { type: 'number', min: '0', class: 'rp-n', value: tn && tn.n ? tn.n : '', placeholder: 'all', title: 'Top N: keep only the N largest groups (by the first number in Values). Empty = all.', 'aria-label': 'Top N of ' + one(f) })
         top.addEventListener('change', () => change(s => { const n = parseInt(top.value, 10); if (n > 0) s.topN[f] = { n: n, others: !(tn && tn.others === false) }; else delete s.topN[f] }))
         return h('div', { class: 'rp-item', 'data-field': f },
             h('div', { class: 'rp-l1' }, h('button', { class: 'rp-grip', text: '⋮⋮', title: 'Drag up or down to change the order, or into another box', tabindex: '-1' }), h('span', { class: 'rp-name', text: one(f), title: f }), mover(sp.rows, i),
                 iconBtn('✕', 'Take out of Rows', () => change(s => { s.rows.splice(i, 1) }))),
+            last ? null : h('div', { class: 'rp-l2' }, formSeg(sp, f, i),
+                form === 'compact' ? null : API.checkEl('Repeat', rpt, v => change(s => { s.repeat[f] = v }), 'Write the name of this group on every row, not only on the first one (good for filtering later)'),
+                API.checkEl('Blank line', sp.blankAfter[f] === true, v => change(s => { if (v) s.blankAfter[f] = true; else delete s.blankAfter[f] }), 'An empty row after each group')),
             h('div', { class: 'rp-l2' },
-                last ? null : sel([['none', 'No subtotal'], ['bottom', 'Subtotal below'], ['top', 'Subtotal on the heading']], sp.subtotals[f] || 'none', (s, v) => { s.subtotals[f] = v }),
-                sp.layout === 'mixed' && !last ? sel([['heading', 'As a heading row'], ['column', 'As a column']], sp.fieldLayout[f] === 'column' ? 'column' : 'heading', (s, v) => { s.fieldLayout[f] = v }) : null,
+                last ? null : sel(form === 'tabular' ? [['none', 'No subtotal'], ['bottom', 'Subtotal below']] : [['none', 'No subtotal'], ['bottom', 'Subtotal below'], ['top', 'Subtotal on the heading']],
+                    form === 'tabular' && sp.subtotals[f] === 'top' ? 'bottom' : (sp.subtotals[f] || 'none'), (s, v) => { s.subtotals[f] = v }),
                 sel(orderOpts(sp, true), sp.order[f] || 'source', (s, v) => { s.order[f] = v }),
                 h('label', { class: 'rp-top muted small' }, 'Top ', top),
                 tn && tn.n ? API.checkEl('Others', tn.others !== false, v => change(s => { s.topN[f].others = v }), 'Add one "Others" row with the rest') : null))
@@ -440,7 +463,8 @@
                     if (p.italic) td.style.fontStyle = 'italic'
                     if (p.underline) td.style.textDecoration = 'underline'
                 }
-                if (c === 0 && rep.indents[r] > 0) td.style.paddingLeft = (8 + rep.indents[r] * 14) + 'px'
+                const k = c < rep.labelCols ? (rep.labelIndents ? (rep.labelIndents[r] ? rep.labelIndents[r][c] : 0) : (c === 0 ? rep.indents[r] : 0)) : 0
+                if (k > 0) td.style.paddingLeft = (8 + k * 14) + 'px'
                 tr.appendChild(td)
             }
             tbl.appendChild(tr)
@@ -482,7 +506,7 @@
                 if (!isBQ) return
                 resetScroll = true
                 if (!sp.rows.length || !sp.values.length) { const keep = sp.bq; S.reportDraft = RP.normalizeSpec(RP.looksLikeBQ(cols) ? RP.bqReport(t) : RP.defaultReport(t)); S.reportDraft.bq = keep; render(); return }
-                change(s => { s.layout = S.reportPrev && S.reportPrev !== 'bq' ? S.reportPrev : 'mixed' })
+                change(s => { s.layout = 'pivot' })
             }),
             h('span', { class: 'muted small', text: isBQ ? 'The page is laid out like a printed bill. Check that each column is in the right place on the left.' : 'Drag fields into Rows, Columns and Values. Drag the items up and down to change their order.' })))
         if (isBQ) {
@@ -503,7 +527,10 @@
             zone('cols', 'Columns', 'groups across the top (optional)', sp.cols.map((f, i) => colItem(sp, f, i)), cols, sp),
             zone('values', 'Values', 'what to calculate', sp.values.map((v, i) => valItem(sp, v, i)), cols, sp),
             h('div', { class: 'rp-opts' },
-                h('div', { class: 'rp-orow' }, h('span', { class: 'k', text: 'Layout' }), sel(Object.keys(RP.LAYOUTS).map(k => [k, RP.LAYOUTS[k]]), sp.layout, (s, v) => { s.layout = v })),
+                h('div', { class: 'rp-orow' }, h('span', { class: 'k', text: 'Layout' }), sel(Object.keys(RP.LAYOUTS).map(k => [k, RP.LAYOUTS[k]]), sp.form, (s, v) => {
+                    if (v === 'mixed') { const all = RP.fieldForms(s); s.fieldForm = {}; s.rows.forEach((x, j) => { s.fieldForm[x] = all[j] }) }
+                    s.form = v
+                }, 'The layout of all row fields. Or choose Compact / Outline / Tabular on each field in Rows: then the layout is "Mixed".')),
                 h('div', { class: 'rp-orow' }, h('span', { class: 'k', text: 'Grand total' }),
                     sel([['bottom', 'At the bottom'], ['top', 'At the top'], ['none', 'None']], sp.grandTotal.rows, (s, v) => { s.grandTotal.rows = v }),
                     sp.cols.length ? API.checkEl('Total column', sp.grandTotal.cols !== false, v => change(s => { s.grandTotal.cols = v })) : null),
@@ -512,7 +539,8 @@
                 h('div', { class: 'rp-orow wrap' },
                     opt('Hide rows that are all zero', 'hideZeroRows'),
                     opt('Totals as formulas', 'totalsAsFormulas', 'Subtotals and the grand total are written as =SUBTOTAL / =SUM formulas, so you can check them in the sheet'),
-                    opt('Repeat labels', 'repeatLabels', 'Tabular layout: write the group name on every row (good for filtering later)'),
+                    opt('Repeat labels', 'repeatLabels', 'Outline / tabular fields: write the group name on every row (good for filtering later). Each field in Rows can also have its own "Repeat".'),
+                    opt('+/- to fold groups', 'groupRows', 'The sheet gets + / - buttons on the left to fold and unfold the groups (rows under a heading, or above a subtotal)'),
                     opt('One line per data row', 'detail', 'Do not add up the innermost field: every row of the data gets its own line under its headings'))))
         b.appendChild(h('div', { class: 'rp-grid' }, build, preview(t, sp)))
         const nl = b.querySelector('.rp-build'), nr = b.querySelector('.rp-paper')
